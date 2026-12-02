@@ -1,0 +1,79 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests;
+
+use EugeneErg\SyncIcuI18nTranslator\FilePattern;
+use InvalidArgumentException;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\Test;
+use PHPUnit\Framework\TestCase;
+
+/**
+ * @internal
+ */
+final class FilePatternTest extends TestCase
+{
+    #[Test]
+    public function laravelFiles(): void
+    {
+        $pattern = new FilePattern('lang/{locale}/{path}.php', 'php', 'lang/{path}.php');
+
+        $this->assertSame('lang', $pattern->directory());
+        $this->assertSame(['path' => 'admin/users'], $pattern->match('lang/en/admin/users.php', 'en'));
+        $this->assertNull($pattern->match('lang/ru/admin/users.php', 'en'), 'another language');
+        $this->assertNull($pattern->match('lang/en.json', 'en'));
+        $this->assertSame('lang/ru/admin/users.php', $pattern->path(['path' => 'admin/users'], 'ru'));
+        $this->assertSame('lang/admin/users.php', $pattern->name(['path' => 'admin/users']));
+    }
+
+    #[Test]
+    public function symfonyDomains(): void
+    {
+        $pattern = new FilePattern('translations/{domain}+intl-icu.{locale}.yaml', 'yaml');
+
+        $this->assertSame('translations', $pattern->directory());
+        $this->assertSame(['domain' => 'messages'], $pattern->match('translations/messages+intl-icu.en.yaml', 'en'));
+        $this->assertNull($pattern->match('translations/admin/messages+intl-icu.en.yaml', 'en'), 'a name part has no "/"');
+        $this->assertNull($pattern->match('translations/messages.en.yaml', 'en'));
+        $this->assertSame('translations/validators+intl-icu.*.yaml', $pattern->name(['domain' => 'validators']), 'the template with "*" for the locale');
+    }
+
+    #[Test]
+    public function aFileInTheFolderItself(): void
+    {
+        $pattern = new FilePattern('{locale}.json', 'json');
+
+        $this->assertSame('', $pattern->directory());
+        $this->assertSame([], $pattern->match('en.json', 'en'));
+        $this->assertSame('ru.json', $pattern->path([], 'ru'));
+        $this->assertSame('*.json', $pattern->name([]));
+    }
+
+    #[Test]
+    #[DataProvider('provideInvalidCases')]
+    public function invalid(string $template, string|null $name, string $message): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage($message);
+
+        new FilePattern($template, 'php', $name);
+    }
+
+    /**
+     * @return iterable<string, array{string, string|null, string}>
+     */
+    public static function provideInvalidCases(): iterable
+    {
+        yield 'no locale' => ['lang/{path}.php', null, 'has no {locale}'];
+
+        yield 'a placeholder twice' => ['{locale}/{path}/{path}.php', null, 'has a placeholder twice'];
+
+        yield 'a name without a placeholder' => ['lang/{locale}/{path}.php', 'lang/all.php', 'must have the placeholders of the template but {locale}: path'];
+
+        yield 'a name with the locale' => ['lang/{locale}/{path}.php', 'lang/{locale}/{path}', 'must have the placeholders'];
+
+        yield 'a name with an unknown placeholder' => ['lang/{locale}/{path}.php', 'lang/{path}/{domain}', 'must have the placeholders'];
+    }
+}

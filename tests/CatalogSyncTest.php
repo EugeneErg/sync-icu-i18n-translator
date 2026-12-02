@@ -1,0 +1,237 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests;
+
+use EugeneErg\IcuI18nTranslator\Testing\InMemoryTranslator;
+use EugeneErg\JsonFormatterIcuI18nTranslator\JsonFormatter;
+use EugeneErg\SyncIcuI18nTranslator\CatalogSync;
+use EugeneErg\SyncIcuI18nTranslator\FilePattern;
+use EugeneErg\SyncIcuI18nTranslator\SyncedFile;
+use EugeneErg\SyncIcuI18nTranslator\SyncException;
+use EugeneErg\YamlFormatterIcuI18nTranslator\YamlFormatter;
+use FilesystemIterator;
+use PHPUnit\Framework\Attributes\Test;
+use PHPUnit\Framework\TestCase;
+use RecursiveDirectoryIterator;
+use RecursiveIteratorIterator;
+use SplFileInfo;
+
+use function array_map;
+use function chmod;
+use function dirname;
+use function file_get_contents;
+use function file_put_contents;
+use function function_exists;
+use function is_dir;
+use function mkdir;
+use function posix_geteuid;
+use function rmdir;
+use function str_replace;
+use function sys_get_temp_dir;
+use function uniqid;
+use function unlink;
+
+/**
+ * @internal
+ */
+final class CatalogSyncTest extends TestCase
+{
+    private const DICTIONARY = ['Hello' => 'Привет', 'Bye' => 'Пока', 'Save' => 'Сохранить', 'Users' => 'Пользователи'];
+
+    private string $root = '';
+
+    private InMemoryTranslator $memory;
+
+    protected function setUp(): void
+    {
+        $this->root = sys_get_temp_dir() . '/catalog-sync-' . uniqid();
+        $this->memory = new InMemoryTranslator(['json' => new JsonFormatter(), 'yaml' => new YamlFormatter()], self::DICTIONARY);
+    }
+
+    protected function tearDown(): void
+    {
+        if (!is_dir($this->root)) {
+            return;
+        }
+
+        /** @var iterable<SplFileInfo> $files */
+        $files = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($this->root, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);
+
+        foreach ($files as $file) {
+            chmod($file->getPathname(), 0o777);
+            $file->isDir() ? rmdir($file->getPathname()) : unlink($file->getPathname());
+        }
+
+        rmdir($this->root);
+    }
+
+    #[Test]
+    public function createsTheFilesOfEveryLanguage(): void
+    {
+        $this->source();
+
+        $this->assertSame(
+            [
+                ['lang/ru/admin/users.json', 'Created', ['title']],
+                ['lang/ru/messages.json', 'Created', ['hello', 'nested.save']],
+                ['translations/messages.ru.yaml', 'Created', ['bye']],
+            ],
+            $this->shown($this->sync()->sync('en', ['en', 'ru'])),
+        );
+        $this->assertSame("{\n" . '    "hello": "Привет",' . "\n" . '    "nested": {' . "\n" . '        "save": "Сохранить"' . "\n    }\n}\n", $this->get('lang/ru/messages.json'));
+        $this->assertSame("bye: Пока\n", $this->get('translations/messages.ru.yaml'));
+        $this->assertNotNull($this->memory->translator->findFile('lang/messages.json'), 'kept under its name');
+        $this->assertNotNull($this->memory->translator->findFile('translations/messages.*.yaml'));
+    }
+
+    #[Test]
+    public function keepsWhatAPersonWroteAndTranslatesOnlyWhatIsMissing(): void
+    {
+        $this->source();
+        $this->sync()->sync('en', ['ru']);
+        $this->put('lang/ru/messages.json', '{"hello": "Здравствуйте", "nested": {"save": "Сохранить"}}');
+        $this->put('translations/messages.ru.yaml', "bye: До свидания\n");
+        $this->put('lang/en/messages.json', '{"hello": "Hello", "nested": {"save": "Save"}, "bye": "Bye"}');
+        $requests = $this->memory->machine->requests;
+
+        $this->assertSame(
+            [
+                ['lang/ru/admin/users.json', 'Unchanged', ['title']],
+                ['lang/ru/messages.json', 'Updated', ['nested.save', 'bye']],
+                ['translations/messages.ru.yaml', 'Updated', []],
+            ],
+            $this->shown($this->sync()->sync('en', ['ru'])),
+        );
+        $this->assertStringContainsString('"hello": "Здравствуйте"', $this->get('lang/ru/messages.json'));
+        $this->assertSame("bye: 'До свидания'\n", $this->get('translations/messages.ru.yaml'), 'a format that cannot write over a file is written anew, with its texts');
+        $this->assertSame([...$requests], $this->memory->machine->requests, '"Bye" was translated before and is reused');
+    }
+
+    #[Test]
+    public function aDryRunSaysWhatWouldBeWrittenAndTouchesNothing(): void
+    {
+        $this->source();
+        $this->put('lang/ru/messages.json', '{}');
+
+        $this->assertSame(
+            [
+                ['lang/ru/admin/users.json', 'Created', []],
+                ['lang/ru/messages.json', 'Updated', []],
+                ['translations/messages.ru.yaml', 'Created', []],
+            ],
+            $this->shown($this->sync()->sync('en', ['ru'], dryRun: true)),
+        );
+        $this->assertSame('{}', $this->get('lang/ru/messages.json'));
+        $this->assertNull($this->memory->translator->findFile('lang/messages.json'));
+    }
+
+    #[Test]
+    public function aFileOfTwoPatternsBelongsToTheFirst(): void
+    {
+        $this->put('en.json', '{"hello": "Hello"}');
+
+        $files = $this->sync([new FilePattern('{locale}.json', 'json', 'first'), new FilePattern('{locale}.json', 'json', 'second')])->files('en');
+
+        $this->assertCount(1, $files);
+        $this->assertSame('first', $files[0]->name());
+    }
+
+    #[Test]
+    public function noSourceFilesAreAnError(): void
+    {
+        $this->expectException(SyncException::class);
+        $this->expectExceptionMessage('No files of the source language "en" in ' . $this->root . ': lang/en/{path}.json, translations/{domain}.en.yaml.');
+
+        $this->sync()->sync('en', ['ru']);
+    }
+
+    #[Test]
+    public function aFormatTheTranslatorDoesNotHaveIsNamed(): void
+    {
+        $this->put('en.po', '');
+
+        $this->expectException(SyncException::class);
+        $this->expectExceptionMessage('The translator has no formatter "po" for {locale}.po.');
+
+        $this->sync([new FilePattern('{locale}.po', 'po')])->sync('en', ['ru']);
+    }
+
+    #[Test]
+    public function aFileThatCannotBeWrittenIsNamed(): void
+    {
+        $this->put('en.json', '{"hello": "Hello"}');
+        $this->put('ru.json/.keep', ''); // a folder where the file should be
+
+        $this->expectException(SyncException::class);
+        $this->expectExceptionMessage('Cannot write ' . $this->root . '/ru.json.');
+
+        $this->sync([new FilePattern('{locale}.json', 'json')])->sync('en', ['ru']);
+    }
+
+    #[Test]
+    public function aFileThatCannotBeReadIsNamed(): void
+    {
+        if (function_exists('posix_geteuid') && posix_geteuid() === 0) {
+            self::markTestSkipped('root reads every file');
+        }
+
+        $this->put('en.json', '{"hello": "Hello"}');
+        chmod($this->root . '/en.json', 0o000);
+
+        $this->expectException(SyncException::class);
+        $this->expectExceptionMessage('Cannot read ' . $this->root . '/en.json.');
+
+        $this->sync([new FilePattern('{locale}.json', 'json')])->sync('en', ['ru']);
+    }
+
+    /**
+     * @param list<FilePattern>|null $patterns
+     */
+    private function sync(array|null $patterns = null): CatalogSync
+    {
+        return new CatalogSync($this->memory->translator, $this->root . '/', $patterns ?? [
+            new FilePattern('lang/{locale}/{path}.json', 'json', 'lang/{path}.json'),
+            new FilePattern('translations/{domain}.{locale}.yaml', 'yaml'),
+        ]);
+    }
+
+    private function put(string $path, string $content): void
+    {
+        $full = $this->root . '/' . $path;
+
+        if (!is_dir(dirname($full))) {
+            mkdir(dirname($full), 0o777, true);
+        }
+
+        file_put_contents($full, $content);
+    }
+
+    private function get(string $path): string
+    {
+        return (string) file_get_contents($this->root . '/' . $path);
+    }
+
+    /**
+     * @param list<SyncedFile> $files
+     *
+     * @return list<array{string, string, list<string>}>
+     */
+    private function shown(array $files): array
+    {
+        return array_map(
+            fn (SyncedFile $file): array => [str_replace($this->root . '/', '', $file->path), $file->action->name, $file->machineKeys],
+            $files,
+        );
+    }
+
+    private function source(): void
+    {
+        $this->put('lang/en/messages.json', '{"hello": "Hello", "nested": {"save": "Save"}}');
+        $this->put('lang/en/admin/users.json', '{"title": "Users"}');
+        $this->put('translations/messages.en.yaml', "bye: Bye\n");
+        $this->put('lang/ru/stray.json', '{"a": "b"}'); // not a source file: another language
+        $this->put('lang/en/notes.txt', 'not a file of a pattern');
+    }
+}

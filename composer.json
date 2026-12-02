@@ -1,0 +1,57 @@
+{
+  "name": "eugene-erg/sync-icu-i18n-translator",
+  "description": "Keeps a folder of translation files in step with its source language through eugene-erg/icu-i18n-translator: any layout, any format, what a person wrote is kept",
+  "type": "library",
+  "license": "MIT",
+  "autoload": {
+    "psr-4": {
+      "EugeneErg\\SyncIcuI18nTranslator\\": "src/"
+    }
+  },
+  "minimum-stability": "stable",
+  "require": {
+    "php": "^8.2",
+    "eugene-erg/icu-i18n-translator": "^4.4"
+  },
+  "config": {
+    "allow-plugins": {
+      "phpstan/extension-installer": true
+    },
+    "sort-packages": true
+  },
+  "require-dev": {
+    "eugene-erg/json-formatter-icu-i18n-translator": "^1.2",
+    "eugene-erg/yaml-formatter-icu-i18n-translator": "^1.1",
+    "laravel/pint": "^1.32",
+    "phpstan/extension-installer": "^1.4",
+    "phpstan/phpstan": "^2.2",
+    "phpstan/phpstan-deprecation-rules": "^2.0",
+    "phpstan/phpstan-phpunit": "^2.1",
+    "phpstan/phpstan-strict-rules": "^2.1",
+    "phpunit/phpunit": "^12.5"
+  },
+  "scripts": {
+    "lint": "pint --test",
+    "fix": "pint",
+    "analyse": "phpstan analyse --memory-limit=1G",
+    "test": "phpunit",
+    "coverage": "XDEBUG_MODE=coverage phpunit --coverage-text --coverage-filter src",
+    "check": [
+      "@lint",
+      "@analyse",
+      "@test"
+    ]
+  },
+  "keywords": [
+    "i18n",
+    "icu",
+    "translation",
+    "sync",
+    "localization"
+  ],
+  "autoload-dev": {
+    "psr-4": {
+      "Tests\\": "tests/"
+    }
+  }
+}
