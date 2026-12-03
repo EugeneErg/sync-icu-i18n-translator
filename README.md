@@ -75,6 +75,27 @@ It is written anew from the translator after its file in every language, and nev
 not say which texts a person checked, so reading it would take machine texts for theirs. An edit of it is replaced on
 the next sync; edit its file instead.
 
+Files made from one file as many as it holds — WordPress's JSON translations of scripts, one per script the texts
+of a `.po` come from — are made by a `DerivedFiles` among the derived files. After the file is written in a language,
+`files()` gets its path, what it holds and the template of the pattern (`null` without one) and gives the files by
+their paths relative to the folder:
+
+```php
+use EugeneErg\SyncIcuI18nTranslator\DerivedFiles;
+
+final class ScriptTranslations implements DerivedFiles
+{
+    public function files(string $path, string $content, string|null $template, string $locale): array
+    {
+        // languages/shop-de_DE.po → ['languages/shop-de_DE-<md5 of the script>.json' => '{…}', …]
+    }
+}
+```
+
+They are written like a `DerivedFile`: anew, never read back. A path outside the folder is an error. A dry run
+plans them from the file as it is, so none for a file that is not there yet. A file no longer made (a script that
+is gone) stays: a sync does not delete files.
+
 ## What a sync does
 
 For each file of the source language:
