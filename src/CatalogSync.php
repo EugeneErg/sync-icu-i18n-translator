@@ -40,8 +40,9 @@ use function substr;
  * Keeps a folder of translation files in step with the files of its source language.
  *
  * Every file of the source language is given to the translator; for every language its file is
- * written: a new one from the translator, an existing one over itself — what a person changed there is
- * read in first and kept as theirs, and only what is missing is translated.
+ * written: a new one from the translator, an existing one over itself (brought up to date with its template when
+ * it has one) — what a person changed there is read in first and kept as theirs, and only what is missing is
+ * translated.
  */
 final readonly class CatalogSync
 {
@@ -301,7 +302,9 @@ final readonly class CatalogSync
             // what a person changed in the file becomes theirs and is not asked again; the texts the
             // translator wrote there keep who made them
             $this->translator->importTranslations($format, $file->name(), $base, $locale, mode: ImportMode::Changes);
-            $content = $this->updated($format, $file->name(), $base, $locale);
+            $content = $file->pattern->source === null
+                ? $this->updated($format, $file->name(), $base, $locale)
+                : $this->fromTemplate($format, $file->name(), $base, self::read($this->absolute($file->sourcePath($locale))), $locale);
             $action = $content === $base ? SyncAction::Unchanged : SyncAction::Updated;
         } else {
             // a new file over its template (a .pot), as msginit makes one: the comments, references and
@@ -331,6 +334,22 @@ final readonly class CatalogSync
             return $this->translator->updateFile($format, $name, $base, $locale);
         } catch (FormatCannotMergeException) {
             return $this->translator->getFile($format, $name, $locale);
+        }
+    }
+
+    /**
+     * The file brought up to date with its template, as msgmerge brings a .po up to date with its .pot: what
+     * the template says of each message (references, notes, flags) is taken anew. A format without templates
+     * writes over the file alone.
+     *
+     * @throws TranslatorExceptionInterface
+     */
+    private function fromTemplate(string $format, string $name, string $base, string $template, string $locale): string
+    {
+        try {
+            return $this->translator->updateFileFromTemplate($format, $name, $base, $template, $locale);
+        } catch (FormatCannotMergeException) {
+            return $this->updated($format, $name, $base, $locale);
         }
     }
 

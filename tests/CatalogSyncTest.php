@@ -226,6 +226,25 @@ final class CatalogSyncTest extends TestCase
     }
 
     #[Test]
+    public function aFileIsBroughtUpToDateWithItsTemplate(): void
+    {
+        $this->put('languages/shop.pot', "#: shop.php:12\nmsgid \"Hello\"\nmsgstr \"\"\n");
+        $sync = $this->sync([new FilePattern('languages/{domain}-{locale}.po', 'po', '{domain}', 'languages/{domain}.pot')]);
+        $sync->sync('en', ['ru']);
+        $this->put('languages/shop-ru.po', "# a translator's comment\n" . $this->get('languages/shop-ru.po'));
+
+        // the code moved and a text came: references and notes come from the .pot, as msgmerge takes them
+        $this->put('languages/shop.pot', "#: shop.php:40\nmsgid \"Hello\"\nmsgstr \"\"\n\n#. translators: a button\n#: cart.php:3\nmsgid \"Save\"\nmsgstr \"\"\n");
+
+        $this->assertSame([['languages/shop-ru.po', 'Updated', ['Hello', 'Save']]], $this->shown($sync->sync('en', ['ru'])));
+        $this->assertStringEndsWith(
+            "# a translator's comment\n#: shop.php:40\n#, fuzzy\nmsgid \"Hello\"\nmsgstr \"Привет\"\n\n"
+            . "#. translators: a button\n#: cart.php:3\n#, fuzzy\nmsgid \"Save\"\nmsgstr \"Сохранить\"\n",
+            $this->get('languages/shop-ru.po'),
+        );
+    }
+
+    #[Test]
     public function aMissingSourceOfItsOwnIsNamed(): void
     {
         $this->expectException(SyncException::class);
