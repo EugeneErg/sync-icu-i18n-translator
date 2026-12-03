@@ -47,12 +47,14 @@ final readonly class FilePattern
      * @param string|null $source where the file of the source language is when it is not where the template puts it:
      *                            a template of the same placeholders without `{locale}`, as a gettext .pot beside
      *                            the .po files (`languages/{domain}.pot` for `languages/{domain}-{locale}.po`)
+     * @param list<DerivedFile> $derived files made from this one in every language (a .mo beside a .po)
      */
     public function __construct(
         public string $template,
         public string $format,
         public string|null $name = null,
         public string|null $source = null,
+        public array $derived = [],
     ) {
         $placeholders = self::placeholders($template);
 
@@ -71,6 +73,17 @@ final readonly class FilePattern
                 throw new InvalidArgumentException(
                     'The source "' . $source . '" must have the placeholders of the template but {locale}: '
                     . implode(', ', array_values(array_diff($placeholders, ['locale']))) . '.',
+                );
+            }
+        }
+
+        foreach ($derived as $file) {
+            $own = self::placeholders($file->template);
+
+            if (array_diff($own, $placeholders) !== [] || array_diff($placeholders, $own) !== []) {
+                throw new InvalidArgumentException(
+                    'The derived file "' . $file->template . '" must have the placeholders of the template: '
+                    . implode(', ', $placeholders) . '.',
                 );
             }
         }
@@ -160,6 +173,16 @@ final readonly class FilePattern
     public function path(array $values, string $locale): string
     {
         return self::fill($this->template, [...$values, 'locale' => $locale]);
+    }
+
+    /**
+     * Where a derived file of $values is in $locale, relative to the folder.
+     *
+     * @param array<string, string> $values
+     */
+    public function derivedPath(DerivedFile $file, array $values, string $locale): string
+    {
+        return self::fill($file->template, [...$values, 'locale' => $locale]);
     }
 
     /**

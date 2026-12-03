@@ -7,6 +7,7 @@ namespace Tests;
 use EugeneErg\IcuI18nTranslator\Testing\InMemoryTranslator;
 use EugeneErg\JsonFormatterIcuI18nTranslator\JsonFormatter;
 use EugeneErg\SyncIcuI18nTranslator\CatalogSync;
+use EugeneErg\SyncIcuI18nTranslator\DerivedFile;
 use EugeneErg\SyncIcuI18nTranslator\FilePattern;
 use EugeneErg\SyncIcuI18nTranslator\SyncedFile;
 use EugeneErg\SyncIcuI18nTranslator\SyncException;
@@ -207,6 +208,50 @@ final class CatalogSyncTest extends TestCase
         $this->expectExceptionMessage('No files of the source language "en" in ' . $this->root . ': i18n/shop.json.');
 
         $this->sync([new FilePattern('i18n/shop.{locale}.json', 'json', 'shop', 'i18n/shop.json')])->sync('en', ['ru']);
+    }
+
+    #[Test]
+    public function aDerivedFileIsWrittenAnewAfterItsFileAndNeverRead(): void
+    {
+        $this->put('i18n/shop.json', '{"greeting": "Hello"}');
+        $sync = $this->sync([new FilePattern('i18n/shop.{locale}.json', 'json', 'shop', 'i18n/shop.json', [new DerivedFile('build/shop.{locale}.yaml', 'yaml')])]);
+
+        $this->assertSame([['i18n/shop.ru.json', 'Created', ['greeting']], ['build/shop.ru.yaml', 'Created', []]], $this->shown($sync->sync('en', ['ru'])));
+        $this->assertSame("greeting: Привет\n", $this->get('build/shop.ru.yaml'));
+
+        $this->assertSame([['i18n/shop.ru.json', 'Unchanged', ['greeting']], ['build/shop.ru.yaml', 'Unchanged', []]], $this->shown($sync->sync('en', ['ru'])));
+
+        // an edit of the derived file is not taken: it is made from the file again
+        $this->put('build/shop.ru.yaml', "greeting: Здравствуйте\n");
+        $this->assertSame([['i18n/shop.ru.json', 'Unchanged', ['greeting']], ['build/shop.ru.yaml', 'Updated', []]], $this->shown($sync->sync('en', ['ru'])));
+        $this->assertSame("greeting: Привет\n", $this->get('build/shop.ru.yaml'));
+
+        // an edit of the file is
+        $this->put('i18n/shop.ru.json', '{"greeting": "Здравствуйте"}');
+        $sync->sync('en', ['ru']);
+        $this->assertSame("greeting: Здравствуйте\n", $this->get('build/shop.ru.yaml'));
+    }
+
+    #[Test]
+    public function aDryRunPlansTheDerivedFiles(): void
+    {
+        $this->put('i18n/shop.json', '{"greeting": "Hello"}');
+        $this->put('build/shop.ru.yaml', 'old');
+        $sync = $this->sync([new FilePattern('i18n/shop.{locale}.json', 'json', 'shop', 'i18n/shop.json', [new DerivedFile('build/shop.{locale}.yaml', 'yaml')])]);
+
+        $this->assertSame([['i18n/shop.ru.json', 'Created', []], ['build/shop.ru.yaml', 'Updated', []]], $this->shown($sync->sync('en', ['ru'], true)));
+        $this->assertSame('old', $this->get('build/shop.ru.yaml'));
+    }
+
+    #[Test]
+    public function aDerivedFileOfAnUnknownFormatIsNamed(): void
+    {
+        $this->put('i18n/shop.json', '{"greeting": "Hello"}');
+
+        $this->expectException(SyncException::class);
+        $this->expectExceptionMessage('The translator has no formatter "mo" for build/shop.{locale}.mo.');
+
+        $this->sync([new FilePattern('i18n/shop.{locale}.json', 'json', 'shop', 'i18n/shop.json', [new DerivedFile('build/shop.{locale}.mo', 'mo')])])->sync('en', ['ru']);
     }
 
     /**

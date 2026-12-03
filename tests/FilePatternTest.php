@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests;
 
+use EugeneErg\SyncIcuI18nTranslator\DerivedFile;
 use EugeneErg\SyncIcuI18nTranslator\FilePattern;
 use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -64,6 +65,25 @@ final class FilePatternTest extends TestCase
         $this->assertSame('shop', $pattern->name(['domain' => 'shop']));
         $this->assertSame('', (new FilePattern('{locale}.json', 'json', source: 'source.json'))->directory());
         $this->assertSame('lang/en/a.php', (new FilePattern('lang/{locale}/{path}.php', 'php'))->sourcePath(['path' => 'a'], 'en'));
+    }
+
+    #[Test]
+    public function derivedFiles(): void
+    {
+        $mo = new DerivedFile('languages/{domain}-{locale}.mo', 'mo');
+        $pattern = new FilePattern('languages/{domain}-{locale}.po', 'po', '{domain}', 'languages/{domain}.pot', [$mo]);
+
+        $this->assertSame([$mo], $pattern->derived);
+        $this->assertSame('languages/shop-de_DE.mo', $pattern->derivedPath($mo, ['domain' => 'shop'], 'de_DE'));
+    }
+
+    #[Test]
+    public function aDerivedFileHasThePlaceholdersOfItsTemplate(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('The derived file "{domain}.mo" must have the placeholders of the template: domain, locale.');
+
+        new FilePattern('{domain}-{locale}.po', 'po', derived: [new DerivedFile('{domain}.mo', 'mo')]);
     }
 
     #[Test]

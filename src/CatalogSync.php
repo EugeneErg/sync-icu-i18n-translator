@@ -131,7 +131,12 @@ final readonly class CatalogSync
             }
 
             foreach ($locales as $locale) {
-                $results[] = $dryRun ? $this->plan($file, $locale) : $this->write($file, $locale);
+                $results[] = $dryRun ? $this->plan($this->absolute($file->path($locale))) : $this->write($file, $locale);
+
+                foreach ($file->pattern->derived as $derived) {
+                    $path = $this->absolute($file->pattern->derivedPath($derived, $file->values, $locale));
+                    $results[] = $dryRun ? $this->plan($path) : $this->derive($file, $derived, $path, $locale);
+                }
             }
         }
 
@@ -194,11 +199,34 @@ final readonly class CatalogSync
         }
     }
 
-    private function plan(CatalogFile $file, string $locale): SyncedFile
+    private function plan(string $path): SyncedFile
     {
-        $path = $this->absolute($file->path($locale));
-
         return new SyncedFile($path, is_file($path) ? SyncAction::Updated : SyncAction::Created);
+    }
+
+    /**
+     * A derived file written anew from the translator, after the file it is made from.
+     *
+     * @throws SyncException
+     * @throws TranslatorExceptionInterface
+     */
+    private function derive(CatalogFile $file, DerivedFile $derived, string $path, string $locale): SyncedFile
+    {
+        try {
+            $content = $this->translator->getFile($derived->format, $file->name(), $locale);
+        } catch (FormatNotFoundException $exception) {
+            throw new SyncException('The translator has no formatter "' . $derived->format . '" for ' . $derived->template . '.', 0, $exception);
+        }
+
+        $exists = is_file($path);
+
+        if ($exists && self::read($path) === $content) {
+            return new SyncedFile($path, SyncAction::Unchanged);
+        }
+
+        self::put($path, $content);
+
+        return new SyncedFile($path, $exists ? SyncAction::Updated : SyncAction::Created);
     }
 
     /**
