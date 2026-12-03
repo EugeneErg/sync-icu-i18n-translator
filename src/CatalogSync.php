@@ -119,7 +119,7 @@ final readonly class CatalogSync
         if ($files === []) {
             throw new SyncException(
                 'No files of the source language "' . $source . '" in ' . $this->root . ': '
-                . implode(', ', array_map(static fn (FilePattern $pattern): string => $pattern->path([], $source), $this->patterns)) . '.',
+                . implode(', ', array_map(static fn (FilePattern $pattern): string => $pattern->sourcePath([], $source), $this->patterns)) . '.',
             );
         }
 
@@ -181,7 +181,7 @@ final readonly class CatalogSync
      */
     private function add(CatalogFile $file, string $source): void
     {
-        $path = $this->absolute($file->path($source));
+        $path = $this->absolute($file->sourcePath($source));
 
         try {
             $this->translator->addFile($file->pattern->format, $file->name(), self::read($path), $source);

@@ -52,17 +52,32 @@ final class FilePatternTest extends TestCase
     }
 
     #[Test]
+    public function aSourceOfItsOwn(): void
+    {
+        $pattern = new FilePattern('languages/{domain}-{locale}.po', 'po', '{domain}', 'languages/{domain}.pot');
+
+        $this->assertSame('languages', $pattern->directory());
+        $this->assertSame(['domain' => 'shop'], $pattern->match('languages/shop.pot', 'en_US'));
+        $this->assertNull($pattern->match('languages/shop-en_US.po', 'en_US'), 'the source is the template of its own');
+        $this->assertSame('languages/shop.pot', $pattern->sourcePath(['domain' => 'shop'], 'en_US'));
+        $this->assertSame('languages/shop-de_DE.po', $pattern->path(['domain' => 'shop'], 'de_DE'));
+        $this->assertSame('shop', $pattern->name(['domain' => 'shop']));
+        $this->assertSame('', (new FilePattern('{locale}.json', 'json', source: 'source.json'))->directory());
+        $this->assertSame('lang/en/a.php', (new FilePattern('lang/{locale}/{path}.php', 'php'))->sourcePath(['path' => 'a'], 'en'));
+    }
+
+    #[Test]
     #[DataProvider('provideInvalidCases')]
-    public function invalid(string $template, string|null $name, string $message): void
+    public function invalid(string $template, string|null $name, string $message, string|null $source = null): void
     {
         $this->expectException(InvalidArgumentException::class);
         $this->expectExceptionMessage($message);
 
-        new FilePattern($template, 'php', $name);
+        new FilePattern($template, 'php', $name, $source);
     }
 
     /**
-     * @return iterable<string, array{string, string|null, string}>
+     * @return iterable<string, array{0: string, 1: string|null, 2: string, 3?: string}>
      */
     public static function provideInvalidCases(): iterable
     {
@@ -75,5 +90,11 @@ final class FilePatternTest extends TestCase
         yield 'a name with the locale' => ['lang/{locale}/{path}.php', 'lang/{locale}/{path}', 'must have the placeholders'];
 
         yield 'a name with an unknown placeholder' => ['lang/{locale}/{path}.php', 'lang/{path}/{domain}', 'must have the placeholders'];
+
+        yield 'a source with the locale' => ['{domain}-{locale}.po', null, 'The source "{locale}.pot" must have the placeholders of the template but {locale}: domain', '{locale}.pot'];
+
+        yield 'a source without a placeholder' => ['{domain}-{locale}.po', null, 'must have the placeholders', 'all.pot'];
+
+        yield 'a source with an unknown placeholder' => ['{domain}-{locale}.po', null, 'must have the placeholders', '{domain}/{path}.pot'];
     }
 }
