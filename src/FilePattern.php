@@ -47,7 +47,8 @@ final readonly class FilePattern
      * @param string|null $source where the file of the source language is when it is not where the template puts it:
      *                            a template of the same placeholders without `{locale}`, as a gettext .pot beside
      *                            the .po files (`languages/{domain}.pot` for `languages/{domain}-{locale}.po`)
-     * @param list<DerivedFile> $derived files made from this one in every language (a .mo beside a .po)
+     * @param list<DerivedFile|DerivedFiles> $derived files made from this one in every language: a .mo beside a .po,
+     *                                                a JSON per script of WordPress
      */
     public function __construct(
         public string $template,
@@ -78,6 +79,10 @@ final readonly class FilePattern
         }
 
         foreach ($derived as $file) {
+            if ($file instanceof DerivedFiles) {
+                continue;
+            }
+
             $own = self::placeholders($file->template);
 
             if (array_diff($own, $placeholders) !== [] || array_diff($placeholders, $own) !== []) {

@@ -21,6 +21,7 @@ use function array_map;
 use function array_unique;
 use function array_values;
 use function dirname;
+use function explode;
 use function file_get_contents;
 use function file_put_contents;
 use function implode;
@@ -31,6 +32,7 @@ use function mkdir;
 use function rtrim;
 use function sort;
 use function str_replace;
+use function str_starts_with;
 use function strlen;
 use function substr;
 
@@ -134,6 +136,12 @@ final readonly class CatalogSync
                 $results[] = $dryRun ? $this->plan($this->absolute($file->path($locale))) : $this->write($file, $locale);
 
                 foreach ($file->pattern->derived as $derived) {
+                    if ($derived instanceof DerivedFiles) {
+                        $results = [...$results, ...$this->deriveFiles($file, $derived, $source, $locale, $dryRun)];
+
+                        continue;
+                    }
+
                     $path = $this->absolute($file->pattern->derivedPath($derived, $file->values, $locale));
                     $results[] = $dryRun ? $this->plan($path) : $this->derive($file, $derived, $path, $locale);
                 }
@@ -227,6 +235,56 @@ final readonly class CatalogSync
         self::put($path, $content);
 
         return new SyncedFile($path, $exists ? SyncAction::Updated : SyncAction::Created);
+    }
+
+    /**
+     * The files made from the file in $locale, written anew after it. A dry run plans them from the file as it
+     * is: none for a file not written yet, as they depend on its texts.
+     *
+     * @return list<SyncedFile>
+     *
+     * @throws SyncException
+     */
+    private function deriveFiles(CatalogFile $file, DerivedFiles $derived, string $source, string $locale, bool $dryRun): array
+    {
+        $relative = $file->path($locale);
+        $path = $this->absolute($relative);
+
+        if ($dryRun && !is_file($path)) {
+            return [];
+        }
+
+        $template = $file->pattern->source === null ? null : self::read($this->absolute($file->sourcePath($source)));
+        $results = [];
+
+        foreach ($derived->files($relative, self::read($path), $template, $locale) as $name => $content) {
+            $name = (string) $name;
+
+            if ($name === '' || str_starts_with($name, '/') || in_array('..', explode('/', str_replace('\\', '/', $name)), true)) {
+                throw new SyncException('A derived file of ' . $relative . ' must be inside the folder, "' . $name . '" given.');
+            }
+
+            $target = $this->absolute($name);
+
+            if ($dryRun) {
+                $results[] = $this->plan($target);
+
+                continue;
+            }
+
+            $exists = is_file($target);
+
+            if ($exists && self::read($target) === $content) {
+                $results[] = new SyncedFile($target, SyncAction::Unchanged);
+
+                continue;
+            }
+
+            self::put($target, $content);
+            $results[] = new SyncedFile($target, $exists ? SyncAction::Updated : SyncAction::Created);
+        }
+
+        return $results;
     }
 
     /**

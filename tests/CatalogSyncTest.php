@@ -69,6 +69,11 @@ final class CatalogSyncTest extends TestCase
         rmdir($this->root);
     }
 
+    private static function split(string|null $name = null): SplitByKey
+    {
+        return new SplitByKey($name);
+    }
+
     #[Test]
     public function createsTheFilesOfEveryLanguage(): void
     {
@@ -271,6 +276,69 @@ final class CatalogSyncTest extends TestCase
         $this->expectExceptionMessage('The translator has no formatter "mo" for build/shop.{locale}.mo.');
 
         $this->sync([new FilePattern('i18n/shop.{locale}.json', 'json', 'shop', 'i18n/shop.json', [new DerivedFile('build/shop.{locale}.mo', 'mo')])])->sync('en', ['ru']);
+    }
+
+    #[Test]
+    public function derivedFilesAreMadeFromTheFileAndItsTemplate(): void
+    {
+        $this->put('i18n/shop.json', '{"greeting": "Hello", "farewell": "Bye"}');
+        $split = self::split();
+        $sync = $this->sync([new FilePattern('i18n/shop.{locale}.json', 'json', 'shop', 'i18n/shop.json', [$split])]);
+
+        $this->assertSame(
+            [['i18n/shop.ru.json', 'Created', ['greeting', 'farewell']], ['build/ru/farewell.txt', 'Created', []], ['build/ru/greeting.txt', 'Created', []]],
+            $this->shown($sync->sync('en', ['ru'])),
+        );
+        $this->assertSame('Пока', $this->get('build/ru/farewell.txt'));
+        $this->assertSame([['i18n/shop.ru.json', '{"greeting": "Hello", "farewell": "Bye"}']], $split->calls);
+
+        $this->put('build/ru/greeting.txt', 'edited');
+        $this->assertSame(
+            [['i18n/shop.ru.json', 'Unchanged', ['greeting', 'farewell']], ['build/ru/farewell.txt', 'Unchanged', []], ['build/ru/greeting.txt', 'Updated', []]],
+            $this->shown($sync->sync('en', ['ru'])),
+        );
+        $this->assertSame('Привет', $this->get('build/ru/greeting.txt'));
+    }
+
+    #[Test]
+    public function derivedFilesOfAPatternWithoutATemplateHaveNone(): void
+    {
+        $this->put('lang/en/shop.json', '{"greeting": "Hello"}');
+        $split = self::split();
+
+        $this->sync([new FilePattern('lang/{locale}/shop.json', 'json', 'shop', derived: [$split])])->sync('en', ['ru']);
+
+        $this->assertSame([['lang/ru/shop.json', null]], $split->calls);
+        $this->assertSame('Привет', $this->get('build/ru/greeting.txt'));
+    }
+
+    #[Test]
+    public function aDryRunPlansDerivedFilesFromTheFileAsItIs(): void
+    {
+        $this->put('i18n/shop.json', '{"greeting": "Hello", "farewell": "Bye"}');
+        $sync = $this->sync([new FilePattern('i18n/shop.{locale}.json', 'json', 'shop', 'i18n/shop.json', [self::split()])]);
+
+        // nothing for a file not written yet: the derived files depend on its texts
+        $this->assertSame([['i18n/shop.ru.json', 'Created', []]], $this->shown($sync->sync('en', ['ru'], true)));
+
+        $this->put('i18n/shop.ru.json', '{"greeting": "Привет"}');
+        $this->put('build/ru/greeting.txt', 'Привет');
+        $this->assertSame(
+            [['i18n/shop.ru.json', 'Updated', []], ['build/ru/farewell.txt', 'Created', []], ['build/ru/greeting.txt', 'Updated', []]],
+            $this->shown($sync->sync('en', ['ru'], true)),
+        );
+        $this->assertSame('Привет', $this->get('build/ru/greeting.txt'));
+    }
+
+    #[Test]
+    public function aDerivedFileOutsideTheFolderIsRefused(): void
+    {
+        $this->put('i18n/shop.json', '{"greeting": "Hello"}');
+
+        $this->expectException(SyncException::class);
+        $this->expectExceptionMessage('A derived file of i18n/shop.ru.json must be inside the folder, "../evil.txt" given.');
+
+        $this->sync([new FilePattern('i18n/shop.{locale}.json', 'json', 'shop', 'i18n/shop.json', [self::split('../evil.txt')])])->sync('en', ['ru']);
     }
 
     /**
