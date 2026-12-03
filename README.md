@@ -55,7 +55,9 @@ the `.po` files — the fourth argument is its template, with the placeholders o
 new FilePattern('languages/{domain}-{locale}.po', 'po', '{domain}', source: 'languages/{domain}.pot');
 ```
 
-The source file is read and never written; the files of the other languages are written from it.
+The source file is read and never written; the files of the other languages are written from it. A new file is
+written over it, as `msginit` makes a `.po` of a `.pot`: the references, notes for translators and flags of the
+template stay, in its layout (a format that cannot write over a file writes it anew).
 
 ### Derived files
 

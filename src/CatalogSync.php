@@ -246,7 +246,11 @@ final readonly class CatalogSync
             $content = $this->updated($format, $file->name(), $base, $locale);
             $action = $content === $base ? SyncAction::Unchanged : SyncAction::Updated;
         } else {
-            $content = $this->translator->getFile($format, $file->name(), $locale);
+            // a new file over its template (a .pot), as msginit makes one: the comments, references and
+            // flags of the template stay; without a template, written anew
+            $content = $file->pattern->source === null
+                ? $this->translator->getFile($format, $file->name(), $locale)
+                : $this->updated($format, $file->name(), self::read($this->absolute($file->sourcePath($locale))), $locale);
             $action = SyncAction::Created;
         }
 

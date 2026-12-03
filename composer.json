@@ -21,6 +21,7 @@
   },
   "require-dev": {
     "eugene-erg/json-formatter-icu-i18n-translator": "^1.2",
+    "eugene-erg/po-formatter-icu-i18n-translator": "^1.2",
     "eugene-erg/yaml-formatter-icu-i18n-translator": "^1.1",
     "laravel/pint": "^1.32",
     "phpstan/extension-installer": "^1.4",
