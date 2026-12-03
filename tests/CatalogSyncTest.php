@@ -186,6 +186,29 @@ final class CatalogSyncTest extends TestCase
         $this->sync([new FilePattern('{locale}.json', 'json')])->sync('en', ['ru']);
     }
 
+    #[Test]
+    public function aSourceOfItsOwnIsReadAndNeverWritten(): void
+    {
+        $this->put('i18n/shop.json', '{"greeting": "Hello"}');
+        $sync = $this->sync([new FilePattern('i18n/shop.{locale}.json', 'json', 'shop', 'i18n/shop.json')]);
+
+        $results = $sync->sync('en', ['en', 'ru']);
+
+        $this->assertSame([['i18n/shop.ru.json', 'Created', ['greeting']]], $this->shown($results));
+        $this->assertSame("{\n    \"greeting\": \"Привет\"\n}\n", $this->get('i18n/shop.ru.json'));
+        $this->assertFileDoesNotExist($this->root . '/i18n/shop.en.json');
+        $this->assertSame('{"greeting": "Hello"}', $this->get('i18n/shop.json'));
+    }
+
+    #[Test]
+    public function aMissingSourceOfItsOwnIsNamed(): void
+    {
+        $this->expectException(SyncException::class);
+        $this->expectExceptionMessage('No files of the source language "en" in ' . $this->root . ': i18n/shop.json.');
+
+        $this->sync([new FilePattern('i18n/shop.{locale}.json', 'json', 'shop', 'i18n/shop.json')])->sync('en', ['ru']);
+    }
+
     /**
      * @param list<FilePattern>|null $patterns
      */

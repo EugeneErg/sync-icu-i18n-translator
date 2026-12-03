@@ -44,11 +44,15 @@ final readonly class FilePattern
      * @param string $template where a file is, relative to the folder
      * @param string $format the name of the formatter in the translator
      * @param string|null $name what the translator keeps the file under; the template with `{locale}` as "*" when null
+     * @param string|null $source where the file of the source language is when it is not where the template puts it:
+     *                            a template of the same placeholders without `{locale}`, as a gettext .pot beside
+     *                            the .po files (`languages/{domain}.pot` for `languages/{domain}-{locale}.po`)
      */
     public function __construct(
         public string $template,
         public string $format,
         public string|null $name = null,
+        public string|null $source = null,
     ) {
         $placeholders = self::placeholders($template);
 
@@ -58,6 +62,17 @@ final readonly class FilePattern
 
         if (count($placeholders) !== count(array_unique($placeholders))) {
             throw new InvalidArgumentException('The template "' . $template . '" has a placeholder twice.');
+        }
+
+        if ($source !== null) {
+            $sourced = self::placeholders($source);
+
+            if (in_array('locale', $sourced, true) || array_diff($sourced, $placeholders) !== [] || array_diff($placeholders, $sourced, ['locale']) !== []) {
+                throw new InvalidArgumentException(
+                    'The source "' . $source . '" must have the placeholders of the template but {locale}: '
+                    . implode(', ', array_values(array_diff($placeholders, ['locale']))) . '.',
+                );
+            }
         }
 
         $named = self::placeholders($this->nameTemplate());
@@ -95,21 +110,23 @@ final readonly class FilePattern
      */
     public function directory(): string
     {
-        $first = (int) strpos($this->template, '{');
-        $slash = strrpos(substr($this->template, 0, $first), '/');
+        $template = $this->source ?? $this->template;
+        $first = strpos($template, '{');
+        $slash = strrpos($first === false ? $template : substr($template, 0, $first), '/');
 
-        return $slash === false ? '' : substr($this->template, 0, $slash);
+        return $slash === false ? '' : substr($template, 0, $slash);
     }
 
     /**
-     * The values of the placeholders if $path (relative, with "/") is a file of the pattern in $locale.
+     * The values of the placeholders if $path (relative, with "/") is a file of the pattern in $locale, the
+     * language of the source: with a source template, a file of that template.
      *
      * @return array<string, string>|null
      */
     public function match(string $path, string $locale): array|null
     {
         $regex = '';
-        $parts = preg_split(self::PLACEHOLDER, $this->template, -1, PREG_SPLIT_DELIM_CAPTURE);
+        $parts = preg_split(self::PLACEHOLDER, $this->source ?? $this->template, -1, PREG_SPLIT_DELIM_CAPTURE);
 
         foreach ($parts === false ? [] : $parts as $index => $part) {
             $regex .= match (true) {
@@ -143,6 +160,16 @@ final readonly class FilePattern
     public function path(array $values, string $locale): string
     {
         return self::fill($this->template, [...$values, 'locale' => $locale]);
+    }
+
+    /**
+     * Where the file of $values in the source language is, relative to the folder.
+     *
+     * @param array<string, string> $values
+     */
+    public function sourcePath(array $values, string $locale): string
+    {
+        return $this->source === null ? $this->path($values, $locale) : self::fill($this->source, $values);
     }
 
     /**

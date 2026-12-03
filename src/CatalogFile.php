@@ -27,6 +27,15 @@ final readonly class CatalogFile
     }
 
     /**
+     * The file of the source language $locale, relative to the folder: a template of its own (a .pot) or the
+     * file in $locale.
+     */
+    public function sourcePath(string $locale): string
+    {
+        return $this->pattern->sourcePath($this->values, $locale);
+    }
+
+    /**
      * The file in $locale, relative to the folder.
      */
     public function path(string $locale): string

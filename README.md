@@ -46,6 +46,17 @@ Keep it stable: the translator keeps the keys of a file under its name.
 Only the folder before the first placeholder is scanned (`lang/`, `translations/`). A file that matches several
 patterns belongs to the first.
 
+### A source of its own
+
+When the source language has a file of its own, not where the template puts the others — a gettext `.pot` beside
+the `.po` files — the fourth argument is its template, with the placeholders of the template but `{locale}`:
+
+```php
+new FilePattern('languages/{domain}-{locale}.po', 'po', '{domain}', source: 'languages/{domain}.pot');
+```
+
+The source file is read and never written; the files of the other languages are written from it.
+
 ## What a sync does
 
 For each file of the source language:
