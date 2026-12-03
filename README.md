@@ -57,6 +57,22 @@ new FilePattern('languages/{domain}-{locale}.po', 'po', '{domain}', source: 'lan
 
 The source file is read and never written; the files of the other languages are written from it.
 
+### Derived files
+
+A file made from another one for a program to read — a gettext `.mo` beside its `.po`, WordPress's `.l10n.php` —
+is a `DerivedFile` of the pattern, with the placeholders of its template:
+
+```php
+new FilePattern('languages/{domain}-{locale}.po', 'po', '{domain}', 'languages/{domain}.pot', [
+    new DerivedFile('languages/{domain}-{locale}.mo', 'mo'),
+    new DerivedFile('languages/{domain}-{locale}.l10n.php', 'l10n-php'),
+]);
+```
+
+It is written anew from the translator after its file in every language, and never read back: a compiled format may
+not say which texts a person checked, so reading it would take machine texts for theirs. An edit of it is replaced on
+the next sync; edit its file instead.
+
 ## What a sync does
 
 For each file of the source language:
