@@ -6,6 +6,7 @@ namespace Tests;
 
 use EugeneErg\IcuI18nTranslator\Testing\InMemoryTranslator;
 use EugeneErg\JsonFormatterIcuI18nTranslator\JsonFormatter;
+use EugeneErg\PoFormatterIcuI18nTranslator\PoFormatter;
 use EugeneErg\SyncIcuI18nTranslator\CatalogSync;
 use EugeneErg\SyncIcuI18nTranslator\DerivedFile;
 use EugeneErg\SyncIcuI18nTranslator\FilePattern;
@@ -48,7 +49,7 @@ final class CatalogSyncTest extends TestCase
     protected function setUp(): void
     {
         $this->root = sys_get_temp_dir() . '/catalog-sync-' . uniqid();
-        $this->memory = new InMemoryTranslator(['json' => new JsonFormatter(), 'yaml' => new YamlFormatter()], self::DICTIONARY);
+        $this->memory = new InMemoryTranslator(['json' => new JsonFormatter(), 'yaml' => new YamlFormatter(), 'po' => new PoFormatter()], self::DICTIONARY);
     }
 
     protected function tearDown(): void
@@ -151,12 +152,12 @@ final class CatalogSyncTest extends TestCase
     #[Test]
     public function aFormatTheTranslatorDoesNotHaveIsNamed(): void
     {
-        $this->put('en.po', '');
+        $this->put('en.xlf', '');
 
         $this->expectException(SyncException::class);
-        $this->expectExceptionMessage('The translator has no formatter "po" for {locale}.po.');
+        $this->expectExceptionMessage('The translator has no formatter "xliff" for {locale}.xlf.');
 
-        $this->sync([new FilePattern('{locale}.po', 'po')])->sync('en', ['ru']);
+        $this->sync([new FilePattern('{locale}.xlf', 'xliff')])->sync('en', ['ru']);
     }
 
     #[Test]
@@ -196,9 +197,27 @@ final class CatalogSyncTest extends TestCase
         $results = $sync->sync('en', ['en', 'ru']);
 
         $this->assertSame([['i18n/shop.ru.json', 'Created', ['greeting']]], $this->shown($results));
-        $this->assertSame("{\n    \"greeting\": \"Привет\"\n}\n", $this->get('i18n/shop.ru.json'));
+        $this->assertSame("{\n    \"greeting\": \"Привет\"\n}", $this->get('i18n/shop.ru.json'), 'written over the source, in its layout');
         $this->assertFileDoesNotExist($this->root . '/i18n/shop.en.json');
         $this->assertSame('{"greeting": "Hello"}', $this->get('i18n/shop.json'));
+    }
+
+    #[Test]
+    public function aNewFileIsWrittenOverItsTemplate(): void
+    {
+        // as WordPress's make-pot writes it: references, notes for translators, php-format
+        $this->put('languages/shop.pot', "msgid \"\"\nmsgstr \"\"\n\"Content-Type: text/plain; charset=UTF-8\\n\"\n\n"
+            . "#. translators: on the front page\n#: shop.php:12\nmsgid \"Hello\"\nmsgstr \"\"\n\n"
+            . "#: shop.php:20\n#, php-format\nmsgid \"Bye %s\"\nmsgstr \"\"\n");
+        $sync = $this->sync([new FilePattern('languages/{domain}-{locale}.po', 'po', '{domain}', 'languages/{domain}.pot')]);
+
+        $this->assertSame([['languages/shop-ru.po', 'Created', ['Hello', 'Bye %s']]], $this->shown($sync->sync('en', ['ru'])));
+        $this->assertStringEndsWith(
+            "#. translators: on the front page\n#: shop.php:12\n#, fuzzy\nmsgid \"Hello\"\nmsgstr \"Привет\"\n\n"
+            . "#: shop.php:20\n#, fuzzy, php-format\nmsgid \"Bye %s\"\nmsgstr \"Пока %s\"\n",
+            $this->get('languages/shop-ru.po'),
+        );
+        $this->assertStringContainsString('"Language: ru\\n"', $this->get('languages/shop-ru.po'));
     }
 
     #[Test]
