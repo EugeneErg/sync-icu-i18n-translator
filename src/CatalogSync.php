@@ -301,17 +301,21 @@ final readonly class CatalogSync
         $path = $this->absolute($file->path($locale));
         $format = $file->pattern->format;
 
-        if ($file->pattern->sourceFormat() !== $format) {
-            // the texts are translated as their own format reads them — its markup kept (inline code of
-            // Markdown) — before the catalog, whose format may have none
-            $this->translator->getFile($file->pattern->sourceFormat(), $file->name(), $locale);
-        }
+        $base = is_file($path) ? self::read($path) : null;
 
-        if (is_file($path)) {
-            $base = self::read($path);
+        if ($base !== null) {
             // what a person changed in the file becomes theirs and is not asked again; the texts the
             // translator wrote there keep who made them
             $this->translator->importTranslations($format, $file->name(), $base, $locale, mode: ImportMode::Changes);
+        }
+
+        if ($file->pattern->sourceFormat() !== $format) {
+            // what is still missing is translated as its own format reads it — its markup kept (inline code
+            // of Markdown) — before the catalog, whose format may have none
+            $this->translator->getFile($file->pattern->sourceFormat(), $file->name(), $locale);
+        }
+
+        if ($base !== null) {
             $content = !$file->pattern->hasTemplate()
                 ? $this->updated($format, $file->name(), $base, $locale)
                 : $this->fromTemplate($format, $file->name(), $base, self::read($this->absolute($file->sourcePath($locale))), $locale);

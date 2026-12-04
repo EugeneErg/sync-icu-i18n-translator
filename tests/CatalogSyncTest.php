@@ -275,6 +275,13 @@ final class CatalogSyncTest extends TestCase
 
         $this->assertSame(['Run {0} now'], $memory->machine->requests);
         $this->assertSame("run: 'Запустите <code>make</code> сейчас'\n", $this->get('i18n/shop.ru.yaml'));
+
+        // a text the catalog has is not asked again, by a translator that remembers nothing between runs
+        $fresh = new InMemoryTranslator(['markup' => new MarkupJsonFormatter(), 'yaml' => new YamlFormatter()], ['Run ' => 'Бегите ', ' now' => ' теперь']);
+        (new CatalogSync($fresh->translator, $this->root . '/', [new FilePattern('i18n/shop.{locale}.yaml', 'yaml', 'shop', 'src/shop.json', sourceFormat: 'markup')]))->sync('en', ['ru']);
+
+        $this->assertSame([], $fresh->machine->requests);
+        $this->assertSame("run: 'Запустите <code>make</code> сейчас'\n", $this->get('i18n/shop.ru.yaml'));
     }
 
     #[Test]
