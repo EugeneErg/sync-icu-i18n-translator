@@ -57,7 +57,10 @@ new FilePattern('languages/{domain}-{locale}.po', 'po', '{domain}', source: 'lan
 
 The source file is read and never written; the files of the other languages are written from it. A new file is
 written over it, as `msginit` makes a `.po` of a `.pot`: the references, notes for translators and flags of the
-template stay, in its layout (a format that cannot write over a file writes it anew).
+template stay, in its layout (a format that cannot write over a file writes it anew). A file already there is
+brought up to date with it, as `msgmerge` updates a `.po` from its `.pot`: the references, notes and flags are
+taken anew from the template, the translator's comments and the header of the file stay
+(`updateFileFromTemplate()`; a format without templates is written over the file alone).
 
 ### Derived files
 
@@ -105,8 +108,9 @@ For each file of the source language:
    - **no file yet:** it is written from the translator (`getFile()`), missing texts translated first;
    - **a file:** what a person changed in it is read in first (`importTranslations()` with `ImportMode::Changes`),
      so it becomes theirs and is never sent to a provider; then the file is written over itself
-     (`updateFile()`): comments, order and layout stay. A format that cannot write over a file is written anew,
-     its texts kept.
+     (`updateFile()`): comments, order and layout stay. With a template of its own (a `.pot`), it is brought up to
+     date with it instead (`updateFileFromTemplate()`), as `msgmerge` does. A format that cannot write over a file
+     is written anew, its texts kept.
 
 Each `SyncedFile` says its `path`, its `action` (`Created`, `Updated`, `Unchanged`) and the `machineKeys`: keys
 (joined with dots) whose text a provider made and no person has approved — review them before you commit.
