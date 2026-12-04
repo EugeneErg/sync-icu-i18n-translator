@@ -49,6 +49,8 @@ final readonly class FilePattern
      *                            the .po files (`languages/{domain}.pot` for `languages/{domain}-{locale}.po`)
      * @param list<DerivedFile|DerivedFiles> $derived files made from this one in every language: a .mo beside a .po,
      *                                                a JSON per script of WordPress
+     * @param string|null $sourceFormat the formatter of the source file when it is not $format: Markdown pages
+     *                                  translated through PO catalogs; null for $format
      */
     public function __construct(
         public string $template,
@@ -56,6 +58,7 @@ final readonly class FilePattern
         public string|null $name = null,
         public string|null $source = null,
         public array $derived = [],
+        public string|null $sourceFormat = null,
     ) {
         $placeholders = self::placeholders($template);
 
@@ -65,6 +68,10 @@ final readonly class FilePattern
 
         if (count($placeholders) !== count(array_unique($placeholders))) {
             throw new InvalidArgumentException('The template "' . $template . '" has a placeholder twice.');
+        }
+
+        if ($sourceFormat !== null && $sourceFormat !== $format && $source === null) {
+            throw new InvalidArgumentException('The source of "' . $template . '" in another format must have a file of its own: give $source.');
         }
 
         if ($source !== null) {
@@ -208,6 +215,22 @@ final readonly class FilePattern
     public function name(array $values): string
     {
         return self::fill($this->nameTemplate(), $values);
+    }
+
+    /**
+     * The formatter that reads the source file.
+     */
+    public function sourceFormat(): string
+    {
+        return $this->sourceFormat ?? $this->format;
+    }
+
+    /**
+     * Whether the source file is a template of the files (a .pot of .po files): of its own, in their format.
+     */
+    public function hasTemplate(): bool
+    {
+        return $this->source !== null && $this->sourceFormat() === $this->format;
     }
 
     private function nameTemplate(): string

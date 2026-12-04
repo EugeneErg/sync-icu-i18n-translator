@@ -62,6 +62,22 @@ brought up to date with it, as `msgmerge` updates a `.po` from its `.pot`: the r
 taken anew from the template, the translator's comments and the header of the file stay
 (`updateFileFromTemplate()`; a format without templates is written over the file alone).
 
+### A source in another format
+
+Documents are translated as po4a translates them: the source page is read into its texts, a person corrects the
+translations in a catalog (PO), and the page in a language is the source page with its texts translated. The source
+is in its own format (`sourceFormat`), the catalog is the pattern's, and the page is a derived file written over the
+source (`overSource`, `updateFile()` over the source file):
+
+```php
+new FilePattern('i18n/{locale}/{page}.po', 'po', '{page}', 'docs/{page}.md', [
+    new DerivedFile('docs/{locale}/{page}.md', 'markdown', overSource: true),
+], sourceFormat: 'markdown');
+```
+
+The source is not a template of the catalog then: a new catalog is written anew, an existing one over itself
+(`updateFile()`), and a `DerivedFiles` gets no template.
+
 ### Derived files
 
 A file made from another one for a program to read — a gettext `.mo` beside its `.po`, WordPress's `.l10n.php` —
