@@ -144,7 +144,7 @@ final readonly class CatalogSync
                     }
 
                     $path = $this->absolute($file->pattern->derivedPath($derived, $file->values, $locale));
-                    $results[] = $dryRun ? $this->plan($path) : $this->derive($file, $derived, $path, $locale);
+                    $results[] = $dryRun ? $this->plan($path) : $this->derive($file, $derived, $path, $source, $locale);
                 }
             }
         }
@@ -198,10 +198,10 @@ final readonly class CatalogSync
         $path = $this->absolute($file->sourcePath($source));
 
         try {
-            $this->translator->addFile($file->pattern->format, $file->name(), self::read($path), $source);
+            $this->translator->addFile($file->pattern->sourceFormat(), $file->name(), self::read($path), $source);
         } catch (FormatNotFoundException $exception) {
             throw new SyncException(
-                'The translator has no formatter "' . $file->pattern->format . '" for ' . $file->pattern->template . '.',
+                'The translator has no formatter "' . $file->pattern->sourceFormat() . '" for ' . $file->pattern->template . '.',
                 0,
                 $exception,
             );
@@ -219,12 +219,16 @@ final readonly class CatalogSync
      * @throws SyncException
      * @throws TranslatorExceptionInterface
      */
-    private function derive(CatalogFile $file, DerivedFile $derived, string $path, string $locale): SyncedFile
+    private function derive(CatalogFile $file, DerivedFile $derived, string $path, string $source, string $locale): SyncedFile
     {
         try {
-            $content = $this->translator->getFile($derived->format, $file->name(), $locale);
+            $content = $derived->overSource
+                ? $this->translator->updateFile($derived->format, $file->name(), self::read($this->absolute($file->sourcePath($source))), $locale)
+                : $this->translator->getFile($derived->format, $file->name(), $locale);
         } catch (FormatNotFoundException $exception) {
             throw new SyncException('The translator has no formatter "' . $derived->format . '" for ' . $derived->template . '.', 0, $exception);
+        } catch (FormatCannotMergeException $exception) {
+            throw new SyncException('The format "' . $derived->format . '" of ' . $derived->template . ' cannot write over the source file.', 0, $exception);
         }
 
         $exists = is_file($path);
@@ -255,7 +259,7 @@ final readonly class CatalogSync
             return [];
         }
 
-        $template = $file->pattern->source === null ? null : self::read($this->absolute($file->sourcePath($source)));
+        $template = $file->pattern->hasTemplate() ? self::read($this->absolute($file->sourcePath($source))) : null;
         $results = [];
 
         foreach ($derived->files($relative, self::read($path), $template, $locale) as $name => $content) {
@@ -302,14 +306,14 @@ final readonly class CatalogSync
             // what a person changed in the file becomes theirs and is not asked again; the texts the
             // translator wrote there keep who made them
             $this->translator->importTranslations($format, $file->name(), $base, $locale, mode: ImportMode::Changes);
-            $content = $file->pattern->source === null
+            $content = !$file->pattern->hasTemplate()
                 ? $this->updated($format, $file->name(), $base, $locale)
                 : $this->fromTemplate($format, $file->name(), $base, self::read($this->absolute($file->sourcePath($locale))), $locale);
             $action = $content === $base ? SyncAction::Unchanged : SyncAction::Updated;
         } else {
             // a new file over its template (a .pot), as msginit makes one: the comments, references and
             // flags of the template stay; without a template, written anew
-            $content = $file->pattern->source === null
+            $content = !$file->pattern->hasTemplate()
                 ? $this->translator->getFile($format, $file->name(), $locale)
                 : $this->updated($format, $file->name(), self::read($this->absolute($file->sourcePath($locale))), $locale);
             $action = SyncAction::Created;

@@ -14,6 +14,7 @@ use EugeneErg\SyncIcuI18nTranslator\SyncedFile;
 use EugeneErg\SyncIcuI18nTranslator\SyncException;
 use EugeneErg\YamlFormatterIcuI18nTranslator\YamlFormatter;
 use FilesystemIterator;
+use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use RecursiveDirectoryIterator;
@@ -27,6 +28,7 @@ use function file_get_contents;
 use function file_put_contents;
 use function function_exists;
 use function is_dir;
+use function json_decode;
 use function mkdir;
 use function posix_geteuid;
 use function rmdir;
@@ -242,6 +244,44 @@ final class CatalogSyncTest extends TestCase
             . "#. translators: a button\n#: cart.php:3\n#, fuzzy\nmsgid \"Save\"\nmsgstr \"Сохранить\"\n",
             $this->get('languages/shop-ru.po'),
         );
+    }
+
+    #[Test]
+    public function aSourceInAnotherFormatIsTranslatedThroughTheCatalog(): void
+    {
+        // as a Markdown page through PO catalogs: the source in its format, the catalog in another, and the
+        // page in the language written over the source page
+        $this->put('src/shop.json', '{"greeting": "Hello", "farewell": "Bye"}');
+        $sync = $this->sync([new FilePattern('i18n/shop.{locale}.yaml', 'yaml', 'shop', 'src/shop.json', [new DerivedFile('build/shop.{locale}.json', 'json', overSource: true)], 'json')]);
+
+        $this->assertSame([['i18n/shop.ru.yaml', 'Created', ['greeting', 'farewell']], ['build/shop.ru.json', 'Created', []]], $this->shown($sync->sync('en', ['ru'])));
+        $this->assertSame(['greeting' => 'Привет', 'farewell' => 'Пока'], json_decode($this->get('build/shop.ru.json'), true), 'the source file in the language');
+
+        // a person corrects the catalog: the page follows
+        $this->put('i18n/shop.ru.yaml', str_replace('Пока', 'До встречи', $this->get('i18n/shop.ru.yaml')));
+        $sync->sync('en', ['ru']);
+
+        $this->assertSame(['greeting' => 'Привет', 'farewell' => 'До встречи'], json_decode($this->get('build/shop.ru.json'), true));
+    }
+
+    #[Test]
+    public function aSourceInAnotherFormatNeedsAFileOfItsOwn(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('The source of "i18n/{locale}.yaml" in another format must have a file of its own: give $source.');
+
+        new FilePattern('i18n/{locale}.yaml', 'yaml', 'shop', sourceFormat: 'json');
+    }
+
+    #[Test]
+    public function aFormatThatCannotWriteOverTheSourceIsNamed(): void
+    {
+        $this->put('src/shop.json', '{"greeting": "Hello"}');
+
+        $this->expectException(SyncException::class);
+        $this->expectExceptionMessage('The format "yaml" of build/shop.{locale}.yaml cannot write over the source file.');
+
+        $this->sync([new FilePattern('i18n/shop.{locale}.json', 'json', 'shop', 'src/shop.json', [new DerivedFile('build/shop.{locale}.yaml', 'yaml', overSource: true)])])->sync('en', ['ru']);
     }
 
     #[Test]
