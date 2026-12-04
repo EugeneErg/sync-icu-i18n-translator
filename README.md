@@ -75,8 +75,10 @@ new FilePattern('i18n/{locale}/{page}.po', 'po', '{page}', 'docs/{page}.md', [
 ], sourceFormat: 'markdown');
 ```
 
-The source is not a template of the catalog then: a new catalog is written anew, an existing one over itself
-(`updateFile()`), and a `DerivedFiles` gets no template.
+The texts are translated as the source format reads them, before the catalog is written: the markup of that format
+(inline code of Markdown) is kept from providers, while the catalog's format may have none. The source is not a
+template of the catalog: a new catalog is written anew, an existing one over itself (`updateFile()`), and a
+`DerivedFiles` gets no template.
 
 ### Derived files
 
