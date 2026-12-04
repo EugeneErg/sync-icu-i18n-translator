@@ -265,6 +265,19 @@ final class CatalogSyncTest extends TestCase
     }
 
     #[Test]
+    public function textsAreTranslatedAsTheirSourceFormatReadsThem(): void
+    {
+        // the markup of the source format is kept: the provider gets the words, the code is a placeholder
+        $memory = new InMemoryTranslator(['markup' => new MarkupJsonFormatter(), 'yaml' => new YamlFormatter()], ['Run ' => 'Запустите ', ' now' => ' сейчас']);
+        $this->put('src/shop.json', '{"run": "Run <code>make</code> now"}');
+
+        (new CatalogSync($memory->translator, $this->root . '/', [new FilePattern('i18n/shop.{locale}.yaml', 'yaml', 'shop', 'src/shop.json', sourceFormat: 'markup')]))->sync('en', ['ru']);
+
+        $this->assertSame(['Run {0} now'], $memory->machine->requests);
+        $this->assertSame("run: 'Запустите <code>make</code> сейчас'\n", $this->get('i18n/shop.ru.yaml'));
+    }
+
+    #[Test]
     public function aSourceInAnotherFormatNeedsAFileOfItsOwn(): void
     {
         $this->expectException(InvalidArgumentException::class);
