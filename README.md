@@ -133,6 +133,11 @@ For each file of the source language:
 Each `SyncedFile` says its `path`, its `action` (`Created`, `Updated`, `Unchanged`) and the `machineKeys`: keys
 (joined with dots) whose text a provider made and no person has approved — review them before you commit.
 
+A translation the format cannot write (a provider put `|` into a Laravel line, say) does not stop the sync: it is
+left out of its file, as if it were not translated yet, the rest of the file is written, and it is listed in
+`unwritten` (`UnwrittenMessage`: `key()`, `locale`, `reason`). The next sync asks again. A tool should report them
+and fail, so CI sees it.
+
 `sync($source, $locales, dryRun: true)` only says which files would be created or updated: nothing is read into
 the translator and nothing is written.
 

@@ -9,6 +9,7 @@ use EugeneErg\IcuI18nTranslator\Entities\Path;
 use EugeneErg\IcuI18nTranslator\Exceptions\FormatCannotMergeException;
 use EugeneErg\IcuI18nTranslator\Exceptions\FormatNotFoundException;
 use EugeneErg\IcuI18nTranslator\Exceptions\TranslatorExceptionInterface;
+use EugeneErg\IcuI18nTranslator\Exceptions\UnwritableMessagesException;
 use EugeneErg\IcuI18nTranslator\ImportMode;
 use EugeneErg\IcuI18nTranslator\Translator;
 use FilesystemIterator;
@@ -42,7 +43,8 @@ use function substr;
  * Every file of the source language is given to the translator; for every language its file is
  * written: a new one from the translator, an existing one over itself (brought up to date with its template when
  * it has one) — what a person changed there is read in first and kept as theirs, and only what is missing is
- * translated.
+ * translated. A translation the format cannot write is left out of its file, as if it were not translated yet, and
+ * reported in SyncedFile::$unwritten; the rest is written.
  */
 final readonly class CatalogSync
 {
@@ -221,10 +223,15 @@ final readonly class CatalogSync
      */
     private function derive(CatalogFile $file, DerivedFile $derived, string $path, string $source, string $locale): SyncedFile
     {
+        $unwritten = [];
+
         try {
             $content = $derived->overSource
                 ? $this->translator->updateFile($derived->format, $file->name(), self::read($this->absolute($file->sourcePath($source))), $locale)
                 : $this->translator->getFile($derived->format, $file->name(), $locale);
+        } catch (UnwritableMessagesException $exception) {
+            $content = $exception->content;
+            $unwritten = $exception->messages;
         } catch (FormatNotFoundException $exception) {
             throw new SyncException('The translator has no formatter "' . $derived->format . '" for ' . $derived->template . '.', 0, $exception);
         } catch (FormatCannotMergeException $exception) {
@@ -234,12 +241,12 @@ final readonly class CatalogSync
         $exists = is_file($path);
 
         if ($exists && self::read($path) === $content) {
-            return new SyncedFile($path, SyncAction::Unchanged);
+            return new SyncedFile($path, SyncAction::Unchanged, unwritten: $unwritten);
         }
 
         self::put($path, $content);
 
-        return new SyncedFile($path, $exists ? SyncAction::Updated : SyncAction::Created);
+        return new SyncedFile($path, $exists ? SyncAction::Updated : SyncAction::Created, unwritten: $unwritten);
     }
 
     /**
@@ -311,29 +318,50 @@ final readonly class CatalogSync
 
         if ($file->pattern->sourceFormat() !== $format) {
             // what is still missing is translated as its own format reads it — its markup kept (inline code
-            // of Markdown) — before the catalog, whose format may have none
-            $this->translator->getFile($file->pattern->sourceFormat(), $file->name(), $locale);
+            // of Markdown) — before the catalog, whose format may have none; what that format cannot write is
+            // reported by the catalog's own
+            try {
+                $this->translator->getFile($file->pattern->sourceFormat(), $file->name(), $locale);
+            } catch (UnwritableMessagesException) {
+            }
         }
 
-        if ($base !== null) {
-            $content = !$file->pattern->hasTemplate()
-                ? $this->updated($format, $file->name(), $base, $locale)
-                : $this->fromTemplate($format, $file->name(), $base, self::read($this->absolute($file->sourcePath($locale))), $locale);
-            $action = $content === $base ? SyncAction::Unchanged : SyncAction::Updated;
-        } else {
-            // a new file over its template (a .pot), as msginit makes one: the comments, references and
-            // flags of the template stay; without a template, written anew
-            $content = !$file->pattern->hasTemplate()
-                ? $this->translator->getFile($format, $file->name(), $locale)
-                : $this->updated($format, $file->name(), self::read($this->absolute($file->sourcePath($locale))), $locale);
-            $action = SyncAction::Created;
+        try {
+            $content = $this->content($file, $format, $base, $locale);
+            $unwritten = [];
+        } catch (UnwritableMessagesException $exception) {
+            $content = $exception->content;
+            $unwritten = $exception->messages;
         }
+
+        $action = $base === null ? SyncAction::Created : ($content === $base ? SyncAction::Unchanged : SyncAction::Updated);
 
         if ($action !== SyncAction::Unchanged) {
             self::put($path, $content);
         }
 
-        return new SyncedFile($path, $action, $this->machineKeys($file->name(), $locale));
+        return new SyncedFile($path, $action, $this->machineKeys($file->name(), $locale), $unwritten);
+    }
+
+    /**
+     * The file in $locale: over $base when the file exists.
+     *
+     * @throws SyncException
+     * @throws TranslatorExceptionInterface
+     */
+    private function content(CatalogFile $file, string $format, string|null $base, string $locale): string
+    {
+        if ($base !== null) {
+            return !$file->pattern->hasTemplate()
+                ? $this->updated($format, $file->name(), $base, $locale)
+                : $this->fromTemplate($format, $file->name(), $base, self::read($this->absolute($file->sourcePath($locale))), $locale);
+        }
+
+        // a new file over its template (a .pot), as msginit makes one: the comments, references and
+        // flags of the template stay; without a template, written anew
+        return !$file->pattern->hasTemplate()
+            ? $this->translator->getFile($format, $file->name(), $locale)
+            : $this->updated($format, $file->name(), self::read($this->absolute($file->sourcePath($locale))), $locale);
     }
 
     /**
