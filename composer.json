@@ -11,7 +11,7 @@
   "minimum-stability": "stable",
   "require": {
     "php": "^8.2",
-    "eugene-erg/icu-i18n-translator": "^4.6"
+    "eugene-erg/icu-i18n-translator": "^4.8"
   },
   "config": {
     "allow-plugins": {

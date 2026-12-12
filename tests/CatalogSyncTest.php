@@ -4,12 +4,14 @@ declare(strict_types=1);
 
 namespace Tests;
 
+use EugeneErg\IcuI18nTranslator\DataTransferObjects\UnwrittenMessage;
 use EugeneErg\IcuI18nTranslator\Testing\InMemoryTranslator;
 use EugeneErg\JsonFormatterIcuI18nTranslator\JsonFormatter;
 use EugeneErg\PoFormatterIcuI18nTranslator\PoFormatter;
 use EugeneErg\SyncIcuI18nTranslator\CatalogSync;
 use EugeneErg\SyncIcuI18nTranslator\DerivedFile;
 use EugeneErg\SyncIcuI18nTranslator\FilePattern;
+use EugeneErg\SyncIcuI18nTranslator\SyncAction;
 use EugeneErg\SyncIcuI18nTranslator\SyncedFile;
 use EugeneErg\SyncIcuI18nTranslator\SyncException;
 use EugeneErg\YamlFormatterIcuI18nTranslator\YamlFormatter;
@@ -418,6 +420,41 @@ final class CatalogSyncTest extends TestCase
         $this->expectExceptionMessage('A derived file of i18n/shop.ru.json must be inside the folder, "../evil.txt" given.');
 
         $this->sync([new FilePattern('i18n/shop.{locale}.json', 'json', 'shop', 'i18n/shop.json', [self::split('../evil.txt')])])->sync('en', ['ru']);
+    }
+
+    #[Test]
+    public function aTranslationTheFormatCannotWriteIsLeftOutAndTheRestIsWritten(): void
+    {
+        $this->memory = new InMemoryTranslator(['json' => new JsonFormatter(new PipeRefusingSyntax())], ['Hello' => 'Привет', 'Bye' => 'Пока | до встречи']);
+        $this->put('lang/en/messages.json', '{"hello": "Hello", "bye": "Bye"}');
+        $sync = $this->sync([new FilePattern('lang/{locale}/{path}.json', 'json')]);
+
+        $created = $sync->sync('en', ['ru'])[0];
+        $this->assertSame(SyncAction::Created, $created->action);
+        $this->assertSame(['bye'], array_map(static fn (UnwrittenMessage $message): string => $message->key(), $created->unwritten));
+        $this->assertSame("{\n    \"hello\": \"Привет\"\n}\n", $this->get('lang/ru/messages.json'));
+
+        // the next sync asks again: still left out, the file as it was
+        $again = $sync->sync('en', ['ru'])[0];
+        $this->assertSame(SyncAction::Unchanged, $again->action);
+        $this->assertCount(1, $again->unwritten);
+    }
+
+    #[Test]
+    public function aDerivedFileAndAFileOfAnotherFormatToo(): void
+    {
+        $this->memory = new InMemoryTranslator(
+            ['json' => new JsonFormatter(new PipeRefusingSyntax()), 'yaml' => new YamlFormatter()],
+            ['Hello' => 'Привет', 'Bye' => 'Пока | до встречи'],
+        );
+        $this->put('src/shop.json', '{"hello": "Hello", "bye": "Bye"}');
+        // read as JSON, written as YAML (which can write "|"), and made into JSON again (which cannot)
+        $files = $this->sync([new FilePattern('i18n/shop.{locale}.yaml', 'yaml', 'shop', 'src/shop.json', [new DerivedFile('build/shop.{locale}.json', 'json', overSource: true)], 'json')])
+            ->sync('en', ['ru']);
+
+        $this->assertSame([[], ['bye']], array_map(static fn (SyncedFile $file): array => array_map(static fn (UnwrittenMessage $message): string => $message->key(), $file->unwritten), $files));
+        $this->assertSame("hello: Привет\nbye: 'Пока | до встречи'\n", $this->get('i18n/shop.ru.yaml'));
+        $this->assertSame("{\n    \"hello\": \"Привет\"\n}", $this->get('build/shop.ru.json'), 'over the source, which ends without a new line');
     }
 
     /**
