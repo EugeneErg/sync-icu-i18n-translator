@@ -28,6 +28,7 @@ final class SyncReportTest extends TestCase
             ],
             ['/en.json' => ['f' => 'broken markup']],
             ['orders.*', 'x'],
+            ['/ru.json' => ['a']],
         ), showMachine: true);
 
         $this->assertSame(['created   /ru.json (2 machine)', '          a, b.c', 'unchanged /de.json'], $report->lines);
@@ -36,7 +37,7 @@ final class SyncReportTest extends TestCase
             'Not read: f of /en.json — broken markup',
             'No message has these keys of the contexts: orders.*, x.',
         ], $report->warnings);
-        $this->assertSame('1 file(s) written; 2 text(s) translated by a provider: review them (--show-machine).', $report->summary);
+        $this->assertSame('1 file(s) written; 2 text(s) by a provider to review (--show-machine). Translated again: 1.', $report->summary);
         $this->assertSame('1 translation(s) were left out: write them into the files by hand, the next sync keeps what you write.', $report->error);
     }
 
@@ -56,6 +57,6 @@ final class SyncReportTest extends TestCase
     {
         $report = SyncReport::of(new SyncResult([new SyncedFile('/ru.json', SyncAction::Updated)]));
 
-        $this->assertSame('1 file(s) written; 0 text(s) translated by a provider.', $report->summary);
+        $this->assertSame('1 file(s) written; 0 text(s) by a provider.', $report->summary);
     }
 }

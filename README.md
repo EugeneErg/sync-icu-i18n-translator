@@ -176,6 +176,22 @@ $report = SyncReport::of($result, dryRun: false, showMachine: true);
 Errors are a `SyncException` naming the file or the pattern: no files of the source language, a file that cannot
 be read or written, a format the translator has no formatter for.
 
+## Translating again
+
+A changed [glossary](https://github.com/EugeneErg/icu-i18n-translator#glossary) changes nothing that is translated already.
+`retranslate` has the machine translations of the messages with some words in their source text made again:
+
+```php
+$result = $sync->sync('en', ['de', 'fr'], retranslate: ['checkout', 'Acme Pay']);
+$result->retranslated;   // keys by file
+```
+
+- Words are whole and in any case. What people wrote stays.
+- The providers are asked before any file is written. What none of them translates keeps its old translation, and when
+  they are down, everything does.
+- Who made a text is what the translator remembers between runs: with an empty storage every text of the files is a
+  person's, and nothing is translated again.
+
 ## Development
 
 ```bash

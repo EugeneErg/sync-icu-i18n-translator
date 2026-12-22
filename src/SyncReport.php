@@ -71,10 +71,13 @@ final readonly class SyncReport
             $warnings[] = 'No message has these keys of the contexts: ' . implode(', ', $result->unusedContexts) . '.';
         }
 
+        $again = array_sum(array_map(count(...), $result->retranslated));
+
         return new self(
             $lines,
             $warnings,
-            $dryRun ? null : "{$written} file(s) written; {$machine} text(s) translated by a provider" . ($machine > 0 ? ': review them (--show-machine).' : '.'),
+            $dryRun ? null : "{$written} file(s) written; {$machine} text(s) by a provider" . ($machine > 0 ? ' to review (--show-machine).' : '.')
+                . ($again === 0 ? '' : " Translated again: {$again}."),
             $unwritten === 0 ? null : "{$unwritten} translation(s) were left out: write them into the files by hand, the next sync keeps what you write.",
         );
     }
