@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace EugeneErg\SyncIcuI18nTranslator;
 
-use EugeneErg\IcuI18nTranslator\DataTransferObjects\Translate;
-use EugeneErg\IcuI18nTranslator\Entities\Path;
 use EugeneErg\IcuI18nTranslator\Exceptions\FormatCannotMergeException;
 use EugeneErg\IcuI18nTranslator\Exceptions\FormatNotFoundException;
 use EugeneErg\IcuI18nTranslator\Exceptions\TranslatorExceptionInterface;
@@ -53,11 +51,15 @@ final readonly class CatalogSync
     /**
      * @param string $root the folder; the templates of the patterns are relative to it
      * @param list<FilePattern> $patterns where the files of each format are; a file matching several is taken by the first
+     * @param array<array-key, string> $contexts what a message is about, by its key with that of its file before it (see
+     *                                           FilePattern::$keys): ['orders.status.*' => 'state of an order']; "*" is
+     *                                           any part of a key, and the first that fits counts
      */
     public function __construct(
         private Translator $translator,
         string $root,
         private array $patterns,
+        private array $contexts = [],
     ) {
         $this->root = rtrim(str_replace('\\', '/', $root), '/');
     }
@@ -111,12 +113,10 @@ final readonly class CatalogSync
     /**
      * @param list<string> $locales the languages to write; the source among them is skipped
      *
-     * @return list<SyncedFile> what was done, or with $dryRun what would be
-     *
      * @throws SyncException
      * @throws TranslatorExceptionInterface
      */
-    public function sync(string $source, array $locales, bool $dryRun = false): array
+    public function sync(string $source, array $locales, bool $dryRun = false): SyncResult
     {
         $locales = array_values(array_filter($locales, static fn (string $locale): bool => $locale !== $source));
         $files = $this->files($source);
@@ -129,10 +129,16 @@ final readonly class CatalogSync
         }
 
         $results = [];
+        $skipped = [];
+        $contexts = new KeyContexts($this->contexts);
 
         foreach ($files as $file) {
             if (!$dryRun) {
-                $this->add($file, $source);
+                $left = $this->add($file, $source, $contexts);
+
+                if ($left !== []) {
+                    $skipped[$this->absolute($file->sourcePath($source))] = $left;
+                }
             }
 
             foreach ($locales as $locale) {
@@ -151,7 +157,7 @@ final readonly class CatalogSync
             }
         }
 
-        return $results;
+        return new SyncResult($results, $skipped, $dryRun ? [] : $contexts->unused());
     }
 
     /**
@@ -192,15 +198,23 @@ final readonly class CatalogSync
     }
 
     /**
+     * @return array<string, string> the messages that were not taken and why, by key
+     *
      * @throws SyncException
      * @throws TranslatorExceptionInterface
      */
-    private function add(CatalogFile $file, string $source): void
+    private function add(CatalogFile $file, string $source, KeyContexts $contexts): array
     {
-        $path = $this->absolute($file->sourcePath($source));
+        $content = self::read($this->absolute($file->sourcePath($source)));
+        $skipped = [];
 
         try {
-            $this->translator->addFile($file->pattern->sourceFormat(), $file->name(), self::read($path), $source);
+            $contexts->give($file->keyPrefix(), function (array $own) use ($file, $content, $source, &$skipped): array {
+                $result = $this->translator->addFile($file->pattern->sourceFormat(), $file->name(), $content, $source, contexts: $own);
+                $skipped = $result->skipped;
+
+                return $result->unusedContexts;
+            });
         } catch (FormatNotFoundException $exception) {
             throw new SyncException(
                 'The translator has no formatter "' . $file->pattern->sourceFormat() . '" for ' . $file->pattern->template . '.',
@@ -208,6 +222,8 @@ final readonly class CatalogSync
                 $exception,
             );
         }
+
+        return $skipped;
     }
 
     private function plan(string $path): SyncedFile
@@ -340,7 +356,7 @@ final readonly class CatalogSync
             self::put($path, $content);
         }
 
-        return new SyncedFile($path, $action, $this->machineKeys($file->name(), $locale), $unwritten);
+        return new SyncedFile($path, $action, $this->translator->getMachineKeys($file->name(), $locale), $unwritten);
     }
 
     /**
@@ -393,37 +409,5 @@ final readonly class CatalogSync
         } catch (FormatCannotMergeException) {
             return $this->updated($format, $name, $base, $locale);
         }
-    }
-
-    /**
-     * Keys of the file whose text in $locale a provider made.
-     *
-     * @return list<string>
-     */
-    private function machineKeys(string $name, string $locale): array
-    {
-        $root = $this->translator->findFile($name);
-
-        return $root === null ? [] : $this->machineBranch($root, $locale, '');
-    }
-
-    /**
-     * @return list<string>
-     */
-    private function machineBranch(Path $parent, string $locale, string $prefix): array
-    {
-        $keys = [];
-
-        foreach ($this->translator->getFileBranch($parent->id) as $path) {
-            $key = $prefix === '' ? $path->value : $prefix . '.' . $path->value;
-
-            if ($path->groupId === null) {
-                $keys = [...$keys, ...$this->machineBranch($path, $locale, $key)];
-            } elseif (in_array(true, array_map(static fn (Translate $translate): bool|null => $translate->machine, $this->translator->getTranslates($path->groupId, $locale)), true)) {
-                $keys[] = $key;
-            }
-        }
-
-        return $keys;
     }
 }

@@ -11,7 +11,7 @@
   "minimum-stability": "stable",
   "require": {
     "php": "^8.2",
-    "eugene-erg/icu-i18n-translator": "^4.8"
+    "eugene-erg/icu-i18n-translator": "^5.1"
   },
   "config": {
     "allow-plugins": {
@@ -20,9 +20,9 @@
     "sort-packages": true
   },
   "require-dev": {
-    "eugene-erg/json-formatter-icu-i18n-translator": "^1.2",
-    "eugene-erg/po-formatter-icu-i18n-translator": "^1.5",
-    "eugene-erg/yaml-formatter-icu-i18n-translator": "^1.1",
+    "eugene-erg/json-formatter-icu-i18n-translator": "^1.4",
+    "eugene-erg/po-formatter-icu-i18n-translator": "^1.6",
+    "eugene-erg/yaml-formatter-icu-i18n-translator": "^1.3",
     "laravel/pint": "^1.32",
     "phpstan/extension-installer": "^1.4",
     "phpstan/phpstan": "^2.2",

@@ -23,7 +23,7 @@ $sync = new CatalogSync($translator, __DIR__, [
     new FilePattern('translations/{domain}+intl-icu.{locale}.yaml', 'yaml'), // Symfony
 ]);
 
-foreach ($sync->sync('en', ['de', 'fr']) as $file) {
+foreach ($sync->sync('en', ['de', 'fr'])->files as $file) {
     echo $file->path, ' ', $file->action->name, ' ', count($file->machineKeys), " machine\n";
 }
 ```
@@ -117,6 +117,28 @@ They are written like a `DerivedFile`: anew, never read back. A path outside the
 plans them from the file as it is, so none for a file that is not there yet. A file no longer made (a script that
 is gone) stays: a sync does not delete files.
 
+## Contexts
+
+One text may need two translations: "Open" of a menu and "Open" of an order. PHP arrays, JSON and YAML have no place
+to say it; the sync takes it by keys:
+
+```php
+$sync = new CatalogSync($translator, __DIR__, [
+    new FilePattern('lang/{locale}/{path}.php', 'php', keys: '{path}.'),   // orders.php: "orders.status.open"
+    new FilePattern('lang/{locale}.json', 'json'),
+], contexts: [
+    'orders.status.*' => 'state of an order',
+    '*.button' => 'command on a button',
+]);
+```
+
+`keys` of a pattern is what stands before the keys of its files. `*` is any part of a key, dots included, and the first
+pattern that fits a key counts. Patterns no message has come back in `SyncResult::$unusedContexts`: a typo, perhaps.
+
+A message that gets a new context is translated again: a translation a provider made without it is not taken back from
+the file. With a translator that remembers nothing between runs, nothing tells who made that text, and it is kept:
+delete its line from the translated files once.
+
 ## What a sync does
 
 For each file of the source language:
@@ -130,13 +152,16 @@ For each file of the source language:
      date with it instead (`updateFileFromTemplate()`), as `msgmerge` does. A format that cannot write over a file
      is written anew, its texts kept.
 
-Each `SyncedFile` says its `path`, its `action` (`Created`, `Updated`, `Unchanged`) and the `machineKeys`: keys
+The result, a `SyncResult`, has `files`. Each `SyncedFile` says its `path`, its `action` (`Created`, `Updated`, `Unchanged`) and the `machineKeys`: keys
 (joined with dots) whose text a provider made and no person has approved — review them before you commit.
 
 A translation the format cannot write (a provider put `|` into a Laravel line, say) does not stop the sync: it is
 left out of its file, as if it were not translated yet, the rest of the file is written, and it is listed in
 `unwritten` (`UnwrittenMessage`: `key()`, `locale`, `reason`). The next sync asks again. A tool should report them
 and fail, so CI sees it.
+
+Messages of a source file that cannot be taken (broken markup in an XLIFF) are in `SyncResult::$skipped`, by file and
+key, with the reason: what was stored for them before stays.
 
 `sync($source, $locales, dryRun: true)` only says which files would be created or updated: nothing is read into
 the translator and nothing is written.
@@ -151,11 +176,16 @@ composer check    # pint --test, phpstan (level max, strict rules) and phpunit
 composer coverage
 ```
 
+## Upgrading to 2.x
+
+For `eugene-erg/icu-i18n-translator` 5. `sync()` returns a `SyncResult`: what it returned is in its `files`.
+
 ## Supported versions
 
 | Version | Since | Bug fixes | Security fixes |
 |---|---|---|---|
-| 1.x — LTS | 2026-12-02 | until 2.0 | until 2028-12-02 |
+| 2.x — LTS | 2026-12-22 | until 3.0 | until 2028-12-22 |
+| 1.x | 2026-12-02 | — | until 2027-12-02 |
 
 What the rows promise, and how to report a vulnerability: the [support policy](https://github.com/EugeneErg/.github/blob/main/SUPPORT.md) and the [security policy](https://github.com/EugeneErg/.github/blob/main/SECURITY.md).
 

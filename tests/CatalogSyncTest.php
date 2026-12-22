@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests;
 
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\UnwrittenMessage;
+use EugeneErg\IcuI18nTranslator\Entities\Group;
 use EugeneErg\IcuI18nTranslator\Testing\InMemoryTranslator;
 use EugeneErg\JsonFormatterIcuI18nTranslator\JsonFormatter;
 use EugeneErg\PoFormatterIcuI18nTranslator\PoFormatter;
@@ -14,6 +15,7 @@ use EugeneErg\SyncIcuI18nTranslator\FilePattern;
 use EugeneErg\SyncIcuI18nTranslator\SyncAction;
 use EugeneErg\SyncIcuI18nTranslator\SyncedFile;
 use EugeneErg\SyncIcuI18nTranslator\SyncException;
+use EugeneErg\SyncIcuI18nTranslator\SyncResult;
 use EugeneErg\YamlFormatterIcuI18nTranslator\YamlFormatter;
 use FilesystemIterator;
 use InvalidArgumentException;
@@ -429,13 +431,13 @@ final class CatalogSyncTest extends TestCase
         $this->put('lang/en/messages.json', '{"hello": "Hello", "bye": "Bye"}');
         $sync = $this->sync([new FilePattern('lang/{locale}/{path}.json', 'json')]);
 
-        $created = $sync->sync('en', ['ru'])[0];
+        $created = $sync->sync('en', ['ru'])->files[0];
         $this->assertSame(SyncAction::Created, $created->action);
         $this->assertSame(['bye'], array_map(static fn (UnwrittenMessage $message): string => $message->key(), $created->unwritten));
         $this->assertSame("{\n    \"hello\": \"Привет\"\n}\n", $this->get('lang/ru/messages.json'));
 
         // the next sync asks again: still left out, the file as it was
-        $again = $sync->sync('en', ['ru'])[0];
+        $again = $sync->sync('en', ['ru'])->files[0];
         $this->assertSame(SyncAction::Unchanged, $again->action);
         $this->assertCount(1, $again->unwritten);
     }
@@ -450,11 +452,48 @@ final class CatalogSyncTest extends TestCase
         $this->put('src/shop.json', '{"hello": "Hello", "bye": "Bye"}');
         // read as JSON, written as YAML (which can write "|"), and made into JSON again (which cannot)
         $files = $this->sync([new FilePattern('i18n/shop.{locale}.yaml', 'yaml', 'shop', 'src/shop.json', [new DerivedFile('build/shop.{locale}.json', 'json', overSource: true)], 'json')])
-            ->sync('en', ['ru']);
+            ->sync('en', ['ru'])->files;
 
         $this->assertSame([[], ['bye']], array_map(static fn (SyncedFile $file): array => array_map(static fn (UnwrittenMessage $message): string => $message->key(), $file->unwritten), $files));
         $this->assertSame("hello: Привет\nbye: 'Пока | до встречи'\n", $this->get('i18n/shop.ru.yaml'));
         $this->assertSame("{\n    \"hello\": \"Привет\"\n}", $this->get('build/shop.ru.json'), 'over the source, which ends without a new line');
+    }
+
+    #[Test]
+    public function contextsAreGivenByTheKeysOfTheFolder(): void
+    {
+        $this->memory = new InMemoryTranslator(['json' => new JsonFormatter()], ['Open' => 'Открыть']);
+        $this->put('lang/en/menu.json', '{"open": "Open", "file": {"open": "Open"}}');
+        $this->put('lang/en/orders.json', '{"open": "Open", "status": {"open": "Open"}}');
+        $this->put('lang/en.json', '{"Open": "Open"}');
+        $patterns = [new FilePattern('lang/{locale}/{path}.json', 'json', keys: '{path}.'), new FilePattern('lang/{locale}.json', 'json')];
+
+        $result = (new CatalogSync($this->memory->translator, $this->root, $patterns, [
+            'orders.status.*' => 'state of an order',
+            'order.*' => 'a typo',
+            '*.open' => 'command',
+            'orders.*' => 'never first',
+        ]))->sync('en', ['ru']);
+
+        $this->assertSame(['order.*', 'orders.*'], $result->unusedContexts);
+        $this->assertEqualsCanonicalizing(
+            ['command', null, 'state of an order'],
+            array_values(array_map(static fn (Group $group): string|null => $group->context, $this->memory->store->groups)),
+        );
+
+        $this->assertSame([], (new CatalogSync($this->memory->translator, $this->root, $patterns, ['no' => 'dry']))->sync('en', ['ru'], true)->unusedContexts);
+    }
+
+    #[Test]
+    public function messagesOfTheSourceThatAreNotTakenAreReported(): void
+    {
+        $this->memory = new InMemoryTranslator(['markup' => new MarkupJsonFormatter()]);
+        $this->put('en.json', '{"good": "<b>Hi</b>", "bad": "<b>Hi"}');
+
+        $result = $this->sync([new FilePattern('{locale}.json', 'markup')])->sync('en', ['ru']);
+
+        $this->assertSame([$this->root . '/en.json'], array_keys($result->skipped));
+        $this->assertSame(['bad'], array_keys($result->skipped[$this->root . '/en.json']));
     }
 
     /**
@@ -485,15 +524,13 @@ final class CatalogSyncTest extends TestCase
     }
 
     /**
-     * @param list<SyncedFile> $files
-     *
      * @return list<array{string, string, list<string>}>
      */
-    private function shown(array $files): array
+    private function shown(SyncResult $result): array
     {
         return array_map(
             fn (SyncedFile $file): array => [str_replace($this->root . '/', '', $file->path), $file->action->name, $file->machineKeys],
-            $files,
+            $result->files,
         );
     }
 
