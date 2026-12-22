@@ -14,8 +14,12 @@ use FilesystemIterator;
 use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
 use SplFileInfo;
+use Throwable;
 
+use function array_diff;
 use function array_filter;
+use function array_intersect;
+use function array_intersect_key;
 use function array_map;
 use function array_unique;
 use function array_values;
@@ -67,7 +71,7 @@ final readonly class CatalogSync
     /**
      * @throws SyncException
      */
-    private static function read(string $path): string
+    private static function content(string $path): string
     {
         $content = is_file($path) ? @file_get_contents($path) : false;
 
@@ -112,11 +116,13 @@ final readonly class CatalogSync
 
     /**
      * @param list<string> $locales the languages to write; the source among them is skipped
+     * @param list<string> $retranslate words whose messages a provider translates again, after a change of the glossary
+     *                                  say; what people wrote stays. A dry run does not look at them
      *
      * @throws SyncException
      * @throws TranslatorExceptionInterface
      */
-    public function sync(string $source, array $locales, bool $dryRun = false): SyncResult
+    public function sync(string $source, array $locales, bool $dryRun = false, array $retranslate = []): SyncResult
     {
         $locales = array_values(array_filter($locales, static fn (string $locale): bool => $locale !== $source));
         $files = $this->files($source);
@@ -128,21 +134,44 @@ final readonly class CatalogSync
             );
         }
 
-        $results = [];
+        if ($dryRun) {
+            return new SyncResult($this->writeAll($files, $source, $locales, true, []));
+        }
+
         $skipped = [];
         $contexts = new KeyContexts($this->contexts);
 
         foreach ($files as $file) {
-            if (!$dryRun) {
-                $left = $this->add($file, $source, $contexts);
+            $left = $this->add($file, $source, $contexts);
 
-                if ($left !== []) {
-                    $skipped[$this->absolute($file->sourcePath($source))] = $left;
-                }
+            if ($left !== []) {
+                $skipped[$this->absolute($file->sourcePath($source))] = $left;
             }
+        }
 
+        $again = $retranslate === [] ? [] : $this->retranslate($files, $locales, $retranslate);
+
+        return new SyncResult($this->writeAll($files, $source, $locales, false, $again), $skipped, $contexts->unused(), $again);
+    }
+
+    /**
+     * @param list<CatalogFile> $files
+     * @param list<string> $locales
+     * @param array<string, list<string>> $again keys that were translated again, by path
+     *
+     * @return list<SyncedFile>
+     *
+     * @throws SyncException
+     * @throws TranslatorExceptionInterface
+     */
+    private function writeAll(array $files, string $source, array $locales, bool $dryRun, array $again): array
+    {
+        $results = [];
+
+        foreach ($files as $file) {
             foreach ($locales as $locale) {
-                $results[] = $dryRun ? $this->plan($this->absolute($file->path($locale))) : $this->write($file, $locale);
+                $path = $this->absolute($file->path($locale));
+                $results[] = $dryRun ? $this->plan($path) : $this->write($file, $locale, $again[$path] ?? []);
 
                 foreach ($file->pattern->derived as $derived) {
                     if ($derived instanceof DerivedFiles) {
@@ -157,7 +186,124 @@ final readonly class CatalogSync
             }
         }
 
-        return new SyncResult($results, $skipped, $dryRun ? [] : $contexts->unused());
+        return $results;
+    }
+
+    /**
+     * Has the machine translations of the messages that have one of the words made again, before any file is written:
+     * files share the translations of a text, and all of them must get the new one.
+     *
+     * What no provider translates keeps its old translation; so does everything when the providers fail.
+     *
+     * @param list<CatalogFile> $files
+     * @param list<string> $locales
+     * @param list<string> $words
+     *
+     * @return array<string, list<string>> the keys translated again, by the path of the file
+     *
+     * @throws SyncException
+     * @throws TranslatorExceptionInterface
+     */
+    private function retranslate(array $files, array $locales, array $words): array
+    {
+        $translations = [];
+
+        foreach ($files as $file) {
+            foreach ($locales as $locale) {
+                $translations[$this->absolute($file->path($locale))] = [$file, $locale];
+            }
+        }
+
+        // what people changed in the files is theirs, before anything is removed
+        foreach ($translations as [$file, $locale]) {
+            $this->read($file, $locale, ImportMode::Changes);
+        }
+
+        $machine = array_map(fn (array $translation): array => $this->machineKeys(...$translation), $translations);
+
+        foreach ($translations as [$file, $locale]) {
+            $this->translator->deleteMachineTranslationsOfFile($file->name(), $locale, $words);
+        }
+
+        $removed = [];
+
+        foreach ($translations as $path => $translation) {
+            $removed[$path] = array_values(array_diff($machine[$path], $this->machineKeys(...$translation)));
+        }
+
+        $removed = array_filter($removed, static fn (array $keys): bool => $keys !== []);
+        $changed = array_intersect_key($translations, $removed);
+
+        try {
+            foreach ($changed as [$file, $locale]) {
+                $this->translate($file, $locale);
+            }
+        } catch (Throwable $exception) {
+            foreach ($changed as [$file, $locale]) {
+                $this->read($file, $locale, ImportMode::Machine);
+            }
+
+            throw $exception;
+        }
+
+        $again = [];
+
+        foreach ($changed as $path => [$file, $locale]) {
+            $translated = $this->machineKeys($file, $locale);
+            $this->read($file, $locale, ImportMode::Machine, $translated);
+            $again[$path] = array_values(array_intersect($removed[$path], $translated));
+        }
+
+        return array_filter($again, static fn (array $keys): bool => $keys !== []);
+    }
+
+    /**
+     * @return list<string>
+     *
+     * @throws TranslatorExceptionInterface
+     */
+    private function machineKeys(CatalogFile $file, string $locale): array
+    {
+        return $this->translator->getMachineKeys($file->name(), $locale);
+    }
+
+    /**
+     * Translates what the file misses, as the format of its source reads it: with its markup kept (inline code of
+     * Markdown), which the format of the translations may not have. What cannot be written is reported by the format of
+     * the translations.
+     *
+     * @throws TranslatorExceptionInterface
+     */
+    private function translate(CatalogFile $file, string $locale): void
+    {
+        try {
+            $this->translator->getFile($file->pattern->sourceFormat(), $file->name(), $locale);
+        } catch (UnwritableMessagesException) {
+        }
+    }
+
+    /**
+     * Reads the file of a translation in, when it is there.
+     *
+     * @param list<string> $except keys that are to be translated again
+     *
+     * @return string|null what the file holds
+     *
+     * @throws SyncException
+     * @throws TranslatorExceptionInterface
+     */
+    private function read(CatalogFile $file, string $locale, ImportMode $mode, array $except = []): string|null
+    {
+        $path = $this->absolute($file->path($locale));
+
+        if (!is_file($path)) {
+            return null;
+        }
+
+        $content = self::content($path);
+        $this->translator->importTranslations($file->pattern->format, $file->name(), $content, $locale, mode: $mode, except: $except);
+
+        return $content;
     }
 
     /**
@@ -205,7 +351,7 @@ final readonly class CatalogSync
      */
     private function add(CatalogFile $file, string $source, KeyContexts $contexts): array
     {
-        $content = self::read($this->absolute($file->sourcePath($source)));
+        $content = self::content($this->absolute($file->sourcePath($source)));
         $skipped = [];
 
         try {
@@ -243,7 +389,7 @@ final readonly class CatalogSync
 
         try {
             $content = $derived->overSource
-                ? $this->translator->updateFile($derived->format, $file->name(), self::read($this->absolute($file->sourcePath($source))), $locale)
+                ? $this->translator->updateFile($derived->format, $file->name(), self::content($this->absolute($file->sourcePath($source))), $locale)
                 : $this->translator->getFile($derived->format, $file->name(), $locale);
         } catch (UnwritableMessagesException $exception) {
             $content = $exception->content;
@@ -256,7 +402,7 @@ final readonly class CatalogSync
 
         $exists = is_file($path);
 
-        if ($exists && self::read($path) === $content) {
+        if ($exists && self::content($path) === $content) {
             return new SyncedFile($path, SyncAction::Unchanged, unwritten: $unwritten);
         }
 
@@ -282,10 +428,10 @@ final readonly class CatalogSync
             return [];
         }
 
-        $template = $file->pattern->hasTemplate() ? self::read($this->absolute($file->sourcePath($source))) : null;
+        $template = $file->pattern->hasTemplate() ? self::content($this->absolute($file->sourcePath($source))) : null;
         $results = [];
 
-        foreach ($derived->files($relative, self::read($path), $template, $locale) as $name => $content) {
+        foreach ($derived->files($relative, self::content($path), $template, $locale) as $name => $content) {
             $name = (string) $name;
 
             if ($name === '' || str_starts_with($name, '/') || in_array('..', explode('/', str_replace('\\', '/', $name)), true)) {
@@ -302,7 +448,7 @@ final readonly class CatalogSync
 
             $exists = is_file($target);
 
-            if ($exists && self::read($target) === $content) {
+            if ($exists && self::content($target) === $content) {
                 $results[] = new SyncedFile($target, SyncAction::Unchanged);
 
                 continue;
@@ -316,34 +462,26 @@ final readonly class CatalogSync
     }
 
     /**
+     * @param list<string> $again keys that are to be translated again
+     *
      * @throws SyncException
      * @throws TranslatorExceptionInterface
      */
-    private function write(CatalogFile $file, string $locale): SyncedFile
+    private function write(CatalogFile $file, string $locale, array $again): SyncedFile
     {
         $path = $this->absolute($file->path($locale));
         $format = $file->pattern->format;
 
-        $base = is_file($path) ? self::read($path) : null;
-
-        if ($base !== null) {
-            // what a person changed in the file becomes theirs and is not asked again; the texts the
-            // translator wrote there keep who made them
-            $this->translator->importTranslations($format, $file->name(), $base, $locale, mode: ImportMode::Changes);
-        }
+        // what a person changed in the file becomes theirs and is not asked again; the texts the
+        // translator wrote there keep who made them
+        $base = $this->read($file, $locale, ImportMode::Changes, $again);
 
         if ($file->pattern->sourceFormat() !== $format) {
-            // what is still missing is translated as its own format reads it — its markup kept (inline code
-            // of Markdown) — before the catalog, whose format may have none; what that format cannot write is
-            // reported by the catalog's own
-            try {
-                $this->translator->getFile($file->pattern->sourceFormat(), $file->name(), $locale);
-            } catch (UnwritableMessagesException) {
-            }
+            $this->translate($file, $locale); // before the catalog, whose format may have no markup
         }
 
         try {
-            $content = $this->content($file, $format, $base, $locale);
+            $content = $this->written($file, $format, $base, $locale);
             $unwritten = [];
         } catch (UnwritableMessagesException $exception) {
             $content = $exception->content;
@@ -356,7 +494,7 @@ final readonly class CatalogSync
             self::put($path, $content);
         }
 
-        return new SyncedFile($path, $action, $this->translator->getMachineKeys($file->name(), $locale), $unwritten);
+        return new SyncedFile($path, $action, $this->machineKeys($file, $locale), $unwritten);
     }
 
     /**
@@ -365,19 +503,19 @@ final readonly class CatalogSync
      * @throws SyncException
      * @throws TranslatorExceptionInterface
      */
-    private function content(CatalogFile $file, string $format, string|null $base, string $locale): string
+    private function written(CatalogFile $file, string $format, string|null $base, string $locale): string
     {
         if ($base !== null) {
             return !$file->pattern->hasTemplate()
                 ? $this->updated($format, $file->name(), $base, $locale)
-                : $this->fromTemplate($format, $file->name(), $base, self::read($this->absolute($file->sourcePath($locale))), $locale);
+                : $this->fromTemplate($format, $file->name(), $base, self::content($this->absolute($file->sourcePath($locale))), $locale);
         }
 
         // a new file over its template (a .pot), as msginit makes one: the comments, references and
         // flags of the template stay; without a template, written anew
         return !$file->pattern->hasTemplate()
             ? $this->translator->getFile($format, $file->name(), $locale)
-            : $this->updated($format, $file->name(), self::read($this->absolute($file->sourcePath($locale))), $locale);
+            : $this->updated($format, $file->name(), self::content($this->absolute($file->sourcePath($locale))), $locale);
     }
 
     /**

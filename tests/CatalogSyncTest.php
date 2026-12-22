@@ -6,7 +6,14 @@ namespace Tests;
 
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\UnwrittenMessage;
 use EugeneErg\IcuI18nTranslator\Entities\Group;
+use EugeneErg\IcuI18nTranslator\Exceptions\TranslationFailedException;
+use EugeneErg\IcuI18nTranslator\Testing\InMemoryGroupRepository;
+use EugeneErg\IcuI18nTranslator\Testing\InMemoryGroupTranslateRepository;
+use EugeneErg\IcuI18nTranslator\Testing\InMemoryPathRepository;
+use EugeneErg\IcuI18nTranslator\Testing\InMemoryTranslateRepository;
 use EugeneErg\IcuI18nTranslator\Testing\InMemoryTranslator;
+use EugeneErg\IcuI18nTranslator\Translator;
+use EugeneErg\ICUMessageFormatParser\Parser;
 use EugeneErg\JsonFormatterIcuI18nTranslator\JsonFormatter;
 use EugeneErg\PoFormatterIcuI18nTranslator\PoFormatter;
 use EugeneErg\SyncIcuI18nTranslator\CatalogSync;
@@ -27,6 +34,7 @@ use SplFileInfo;
 
 use function array_map;
 use function chmod;
+use function count;
 use function dirname;
 use function file_get_contents;
 use function file_put_contents;
@@ -496,12 +504,117 @@ final class CatalogSyncTest extends TestCase
         $this->assertSame(['bad'], array_keys($result->skipped[$this->root . '/en.json']));
     }
 
+    #[Test]
+    public function theMessagesOfAWordAreTranslatedAgain(): void
+    {
+        $this->source();
+        $this->put('lang/en/shop.json', '{"save": "Save", "all": "Save all"}');
+        $this->sync()->sync('en', ['ru']);
+        $this->put('lang/ru/shop.json', '{"save": "Сохранить", "all": "Записать всё"}');
+        $before = count($this->memory->machine->requests);
+
+        // the provider translates otherwise now: the same storage, another dictionary
+        $this->memory = $this->memory(['Save' => 'Записать']);
+        $result = $this->sync()->sync('en', ['ru'], retranslate: ['save']);
+
+        $this->assertSame(['Save'], $this->memory->machine->requests, 'once, though two files have it; what a person wrote is not asked');
+        $this->assertGreaterThan(0, $before);
+        $this->assertSame(['save' => 'Записать', 'all' => 'Записать всё'], json_decode($this->get('lang/ru/shop.json'), true));
+        $this->assertSame(['hello' => 'Привет', 'nested' => ['save' => 'Записать']], json_decode($this->get('lang/ru/messages.json'), true));
+        $this->assertSame(
+            [$this->root . '/lang/ru/messages.json' => ['nested.save'], $this->root . '/lang/ru/shop.json' => ['save']],
+            $result->retranslated,
+        );
+
+        $this->assertSame(['save'], $this->sync()->sync('en', ['ru'])->files[2]->machineKeys, 'still a machine translation');
+        $this->assertSame([], $this->sync()->sync('en', ['ru'], retranslate: ['nothing'])->retranslated);
+    }
+
+    #[Test]
+    public function aFailedRetranslationIsNotTakenForAPersonsText(): void
+    {
+        $this->put('a.en.json', '{"a": "Save", "b": "Users"}');
+        $this->put('b.en.json', '{"c": "Save"}');
+        $patterns = [new FilePattern('{name}.{locale}.json', 'json')];
+        $this->sync($patterns)->sync('en', ['ru']);
+        $file = $this->get('a.ru.json');
+
+        $down = null;
+
+        try {
+            $this->sync($patterns, $this->translator(['Save', 'Users'], partial: false))->sync('en', ['ru'], retranslate: ['save', 'users']);
+        } catch (TranslationFailedException $down) {
+        }
+
+        $this->assertNotNull($down);
+        $this->assertSame($file, $this->get('a.ru.json'));
+
+        $this->memory = $this->memory(['Save' => 'Записать', 'Users' => 'Люди']);
+        $this->assertSame([['a', 'b'], ['c']], array_map(static fn (SyncedFile $file): array => $file->machineKeys, $this->sync($patterns)->sync('en', ['ru'])->files));
+        $this->sync($patterns)->sync('en', ['ru'], retranslate: ['save', 'users']);
+        $this->assertSame(['a' => 'Записать', 'b' => 'Люди'], json_decode($this->get('a.ru.json'), true));
+        $this->assertSame(['c' => 'Записать'], json_decode($this->get('b.ru.json'), true));
+    }
+
+    #[Test]
+    public function aTextNoProviderTranslatesAgainKeepsItsTranslation(): void
+    {
+        $this->put('a.en.json', '{"a": "Save", "b": "Save users"}');
+        $patterns = [new FilePattern('{name}.{locale}.json', 'json')];
+        $this->sync($patterns)->sync('en', ['ru']);
+
+        $result = $this->sync($patterns, $this->translator(['Save users'], partial: true))->sync('en', ['ru'], retranslate: ['save']);
+
+        $this->assertSame([$this->root . '/a.ru.json' => ['a']], $result->retranslated);
+        $this->assertSame([['a', 'b'], []], [$result->files[0]->machineKeys, $result->files[0]->unwritten]);
+        $this->assertSame(['a' => '[ru] Save', 'b' => 'Сохранить users'], json_decode($this->get('a.ru.json'), true));
+    }
+
+    /**
+     * A translator over the same storage whose only provider refuses some texts.
+     *
+     * @param list<string> $refused
+     */
+    private function translator(array $refused, bool $partial): Translator
+    {
+        $groups = new InMemoryGroupRepository($this->memory->store);
+        $translates = new InMemoryTranslateRepository($this->memory->store);
+        $paths = new InMemoryPathRepository($this->memory->store);
+
+        return new Translator(
+            $groups,
+            $groups,
+            $translates,
+            $translates,
+            new InMemoryGroupTranslateRepository($this->memory->store),
+            $paths,
+            $paths,
+            new Parser(),
+            [new RefusingTranslator($refused, $partial)],
+            ['json' => new JsonFormatter()],
+        );
+    }
+
+    /**
+     * A translator over the same storage.
+     *
+     * @param array<string, string> $dictionary
+     */
+    private function memory(array $dictionary): InMemoryTranslator
+    {
+        return new InMemoryTranslator(
+            ['json' => new JsonFormatter(), 'yaml' => new YamlFormatter(), 'po' => new PoFormatter()],
+            $dictionary,
+            store: $this->memory->store,
+        );
+    }
+
     /**
      * @param list<FilePattern>|null $patterns
      */
-    private function sync(array|null $patterns = null): CatalogSync
+    private function sync(array|null $patterns = null, Translator|null $translator = null): CatalogSync
     {
-        return new CatalogSync($this->memory->translator, $this->root . '/', $patterns ?? [
+        return new CatalogSync($translator ?? $this->memory->translator, $this->root . '/', $patterns ?? [
             new FilePattern('lang/{locale}/{path}.json', 'json', 'lang/{path}.json'),
             new FilePattern('translations/{domain}.{locale}.yaml', 'yaml'),
         ]);
