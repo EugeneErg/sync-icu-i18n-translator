@@ -166,6 +166,13 @@ key, with the reason: what was stored for them before stays.
 `sync($source, $locales, dryRun: true)` only says which files would be created or updated: nothing is read into
 the translator and nothing is written.
 
+A command prints it with `SyncReport`, so none forgets what was left out:
+
+```php
+$report = SyncReport::of($result, dryRun: false, showMachine: true);
+// $report->lines, $report->warnings, $report->summary (null for a dry run), $report->error (not null: exit with 1)
+```
+
 Errors are a `SyncException` naming the file or the pattern: no files of the source language, a file that cannot
 be read or written, a format the translator has no formatter for.
 
