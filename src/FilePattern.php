@@ -51,6 +51,8 @@ final readonly class FilePattern
      *                                                a JSON per script of WordPress
      * @param string|null $sourceFormat the formatter of the source file when it is not $format: Markdown pages
      *                                  translated through PO catalogs; null for $format
+     * @param string|null $keys what stands before the keys of a file in the contexts of a sync, with placeholders of the
+     *                          template: "{path}." for Laravel's PHP files; null for nothing, as in its lang/{locale}.json
      */
     public function __construct(
         public string $template,
@@ -59,6 +61,7 @@ final readonly class FilePattern
         public string|null $source = null,
         public array $derived = [],
         public string|null $sourceFormat = null,
+        public string|null $keys = null,
     ) {
         $placeholders = self::placeholders($template);
 
@@ -98,6 +101,10 @@ final readonly class FilePattern
                     . implode(', ', $placeholders) . '.',
                 );
             }
+        }
+
+        if (array_diff(self::placeholders((string) $keys), $placeholders) !== []) {
+            throw new InvalidArgumentException('The keys "' . $keys . '" must have only placeholders of the template: ' . implode(', ', $placeholders) . '.');
         }
 
         $named = self::placeholders($this->nameTemplate());
@@ -215,6 +222,16 @@ final readonly class FilePattern
     public function name(array $values): string
     {
         return self::fill($this->nameTemplate(), $values);
+    }
+
+    /**
+     * What stands before the keys of the file of $values.
+     *
+     * @param array<string, string> $values
+     */
+    public function keyPrefix(array $values): string
+    {
+        return self::fill((string) $this->keys, $values);
     }
 
     /**

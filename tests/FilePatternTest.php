@@ -87,6 +87,18 @@ final class FilePatternTest extends TestCase
     }
 
     #[Test]
+    public function keysOfAFile(): void
+    {
+        $this->assertSame('admin/users.', (new FilePattern('lang/{locale}/{path}.php', 'php', keys: '{path}.'))->keyPrefix(['path' => 'admin/users']));
+        $this->assertSame('', (new FilePattern('lang/{locale}.json', 'json'))->keyPrefix([]));
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('The keys "{domain}." must have only placeholders of the template: locale, path.');
+
+        new FilePattern('lang/{locale}/{path}.php', 'php', keys: '{domain}.');
+    }
+
+    #[Test]
     #[DataProvider('provideInvalidCases')]
     public function invalid(string $template, string|null $name, string $message, string|null $source = null): void
     {

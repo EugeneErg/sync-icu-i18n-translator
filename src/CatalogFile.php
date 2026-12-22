@@ -27,6 +27,14 @@ final readonly class CatalogFile
     }
 
     /**
+     * What stands before the keys of the file in the keys of the folder: "orders." for the keys of Laravel's orders.php.
+     */
+    public function keyPrefix(): string
+    {
+        return $this->pattern->keyPrefix($this->values);
+    }
+
+    /**
      * The file of the source language $locale, relative to the folder: a template of its own (a .pot) or the
      * file in $locale.
      */
