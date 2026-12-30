@@ -1,8 +1,5 @@
 {
     "preset": "empty",
-    "notPath": [
-        "Template.php"
-    ],
     "rules": {
         "@PSR1": true,
         "@PSR2": true,
@@ -799,7 +796,28 @@
         "php_unit_test_case_static_method_calls": {
             "call_type": "this",
             "methods": {
-                "markTestSkipped": "self"
+                "createStub": "self",
+                "createStubForIntersectionOfInterfaces": "self",
+                "createConfiguredStub": "self",
+                "fail": "self",
+                "anything": "self",
+                "callback": "self",
+                "stringContains": "self",
+                "matchesRegularExpression": "self",
+                "isInstanceOf": "self",
+                "equalTo": "self",
+                "identicalTo": "self",
+                "logicalAnd": "self",
+                "logicalOr": "self",
+                "logicalNot": "self",
+                "isType": "self",
+                "arrayHasKey": "self",
+                "countOf": "self",
+                "isNull": "self",
+                "isTrue": "self",
+                "isFalse": "self",
+                "markTestSkipped": "self",
+                "isList": "self"
             }
         },
         "php_unit_test_class_requires_covers": false,
