@@ -79,13 +79,35 @@ final readonly class CatalogSync
     }
 
     /**
+     * Writes the file beside its place and moves it there: a sync that is stopped, or a full disk, leaves the old file
+     * whole, not half a new one.
+     *
      * @throws SyncException
      */
     private static function put(string $path, string $content): void
     {
         $directory = dirname($path);
 
-        if ((!is_dir($directory) && !@mkdir($directory, 0o777, true)) || @file_put_contents($path, $content) === false) {
+        if (!is_dir($directory) && !@mkdir($directory, 0o777, true)) {
+            throw new SyncException('Cannot write ' . $path . '.');
+        }
+
+        $target = is_link($path) ? (string) realpath($path) : $path; // the file a link leads to, not the link
+        $temporary = $target . '.' . bin2hex(random_bytes(4)) . '.tmp';
+
+        if (@file_put_contents($temporary, $content) !== strlen($content)) {
+            @unlink($temporary);
+
+            throw new SyncException('Cannot write ' . $path . '.');
+        }
+
+        if (is_file($target)) {
+            @chmod($temporary, (int) fileperms($target)&0o777);
+        }
+
+        if (!@rename($temporary, $target)) {
+            @unlink($temporary);
+
             throw new SyncException('Cannot write ' . $path . '.');
         }
     }

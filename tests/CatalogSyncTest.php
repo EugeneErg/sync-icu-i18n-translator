@@ -49,6 +49,8 @@ use function sys_get_temp_dir;
 use function uniqid;
 use function unlink;
 
+use const GLOB_BRACE;
+
 /**
  * @internal
  */
@@ -189,6 +191,56 @@ final class CatalogSyncTest extends TestCase
         $this->expectExceptionMessage('Cannot write ' . $this->root . '/ru.json.');
 
         $this->sync([new FilePattern('{locale}.json', 'json')])->sync('en', ['ru']);
+    }
+
+    /**
+     * The new file is written beside the old one and takes its place: with its mode, through a link, leaving nothing.
+     */
+    #[Test]
+    public function aFileIsReplacedAsAWhole(): void
+    {
+        $this->put('en.json', '{"hello": "Hello"}');
+        $this->put('shared/ru.json', '{}');
+        chmod($this->root . '/shared/ru.json', 0o640);
+        symlink($this->root . '/shared/ru.json', $this->root . '/ru.json');
+        $before = fileinode($this->root . '/shared/ru.json');
+
+        $this->sync([new FilePattern('{locale}.json', 'json')])->sync('en', ['ru']);
+
+        clearstatcache();
+        $this->assertTrue(is_link($this->root . '/ru.json'));
+        $this->assertStringContainsString('Привет', $this->get('shared/ru.json'));
+        $this->assertNotSame($before, fileinode($this->root . '/shared/ru.json'), 'not written in place');
+        $this->assertSame(0o640, (int) fileperms($this->root . '/shared/ru.json')&0o777);
+        $this->assertSame([], glob($this->root . '/{,shared/}*.tmp', GLOB_BRACE));
+        unlink($this->root . '/ru.json');
+    }
+
+    /**
+     * As a full disk does: nothing is left beside the file. Here its name is as long as a name can be.
+     */
+    #[Test]
+    public function aFileThatCannotBeWrittenBesideIsNamed(): void
+    {
+        $name = str_repeat('a', 248);
+        $this->put('en/' . $name . '.json', '{"hello": "Hello"}');
+
+        $this->expectException(SyncException::class);
+        $this->expectExceptionMessage('Cannot write ' . $this->root . '/ru/' . $name . '.json.');
+
+        $this->sync([new FilePattern('{locale}/{path}.json', 'json')])->sync('en', ['ru']);
+    }
+
+    #[Test]
+    public function aFolderThatCannotBeMadeIsNamed(): void
+    {
+        $this->put('en/a.json', '{"hello": "Hello"}');
+        $this->put('ru', 'a file where the folder should be');
+
+        $this->expectException(SyncException::class);
+        $this->expectExceptionMessage('Cannot write ' . $this->root . '/ru/a.json.');
+
+        $this->sync([new FilePattern('{locale}/{path}.json', 'json')])->sync('en', ['ru']);
     }
 
     #[Test]

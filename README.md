@@ -152,6 +152,8 @@ For each file of the source language:
      date with it instead (`updateFileFromTemplate()`), as `msgmerge` does. A format that cannot write over a file
      is written anew, its texts kept.
 
+A file is written beside its place and then moved there, so a sync that is stopped leaves the old file whole.
+
 The result, a `SyncResult`, has `files`. Each `SyncedFile` says its `path`, its `action` (`Created`, `Updated`, `Unchanged`) and the `machineKeys`: keys
 (joined with dots) whose text a provider made and no person has approved — review them before you commit.
 
