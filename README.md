@@ -214,6 +214,8 @@ For `eugene-erg/icu-i18n-translator` 5. `sync()` returns a `SyncResult`: what it
 
 What the rows promise, and how to report a vulnerability: the [support policy](https://github.com/EugeneErg/.github/blob/main/SUPPORT.md) and the [security policy](https://github.com/EugeneErg/.github/blob/main/SECURITY.md).
 
+What changed in each version: [releases](https://github.com/EugeneErg/sync-icu-i18n-translator/releases).
+
 ## License
 
 MIT
