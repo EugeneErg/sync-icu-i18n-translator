@@ -180,7 +180,7 @@ be read or written, a format the translator has no formatter for.
 
 ## Translating again
 
-A changed [glossary](https://github.com/EugeneErg/icu-i18n-translator#glossary) changes nothing that is translated already.
+A changed [glossary](https://github.com/EugeneErg/ICU-i18n-translator/blob/main/docs/providers.md#glossary) changes nothing that is translated already.
 `retranslate` has the machine translations of the messages with some words in their source text made again:
 
 ```php
